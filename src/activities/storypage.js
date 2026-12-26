@@ -1,11 +1,15 @@
 import { h } from '../core/dom.js';
-import { passageSentenceId, wordId } from '../core/voice-ids.js';
+import { wordId } from '../core/voice-ids.js';
 import { gatePassed } from '../engine/mastery.js';
-import { missCounter, passageLines, passageWords } from '../scenes/miss-counter.js';
+import { missCounter, passageClips, passageLines, passageWords } from '../scenes/miss-counter.js';
 import { artImage, grownupNote, nextButton, scrollCue } from '../ui/components.js';
 import { createActivityView, judgeAloud, runRound, wait } from './kit.js';
 
 export const ID = 'storypage';
+
+export const echoHelp = (ctx) => (ctx?.settings?.copilot === false
+  ? 'The Keeper reads it first. Then you read it back. This is not scored.'
+  : 'The Keeper reads it first. Then your reader reads it back. This is not scored.');
 
 export const RESTORE_MS = 700;
 
@@ -29,6 +33,7 @@ export async function run(el, ctx, round, hooks) {
   if (!passage) return;
   const text = String(passage.text ?? '');
   const lines = passageLines(text);
+  const clips = passageClips({ id: passage.id, text });
   const focus = (Array.isArray(passage.focus) ? passage.focus : []).map(String);
 
   const view = createActivityView(el, ctx, { name: 'storypage', bg: passage.land ? `bg/${passage.land}` : 'bg/map' });
@@ -59,7 +64,9 @@ export async function run(el, ctx, round, hooks) {
           return hooks?.undo?.();
         },
         pass( id, mode) {
-          return hooks?.pass?.(mode && !id.includes('#') ? `${id}#${mode}` : id);
+          const key = mode && !id.includes('#') ? `${id}#${mode}` : id;
+          log.push({ key, result: { correct: false, passed: true } });
+          return hooks?.pass?.(key);
         },
         progress: ( f) => progress(f * BAR.preview),
       };
@@ -99,9 +106,11 @@ export async function run(el, ctx, round, hooks) {
         const k = echo[n];
         view.show(scrollCue(h('section', { class: 'story-echo', 'aria-label': 'Echo reading' },
           h('p', { class: 'story-echo-line' }, lines[k]),
-          h('p', { class: 'story-echo-help' }, 'The Keeper reads it first. Then your reader reads it back. This is not scored.'))));
-        say(passageSentenceId(passage.id, k + 1));
+          h('p', { class: 'story-echo-help' }, echoHelp(ctx)))));
+        let reading = true;
+        void (async () => { for (const id of clips[k]) if (reading) await say(id); })();
         await pressNext();
+        reading = false;
         progress(BAR.preview + ((n + 1) / echo.length) * (BAR.echo - BAR.preview));
       }
     }

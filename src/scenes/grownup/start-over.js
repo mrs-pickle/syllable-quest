@@ -1,9 +1,10 @@
 import { h } from '../../core/dom.js';
 import { createArrivalGuard, createLock } from '../../core/lock.js';
+import { deviceWords } from '../../core/wording.js';
 import { startOver } from '../../profile/start-over.js';
-import { cornerFrame } from './gate.js';
+import { askGrownUp, redirectOld } from './gate.js';
 
-export const START_OVER_WARNING = "This erases the placement check, every item's practice history, the gates passed, the crests, the passes and the Word Book pages earned. It cannot be undone.";
+export const START_OVER_WARNING = "This erases the Reading checks, every item's practice history, the gates passed, the crests, the passes and the Word Book pages earned. It cannot be undone.";
 export const START_OVER_KEEPS = "These stay: the PIN and the other settings (the current stage too), the stage history, and your voice recordings. The grown-up tips show again, once each.";
 export const STARTED_OVER = 'The progress is erased. The next session begins from the current stage, with nothing practised yet.';
 
@@ -23,18 +24,19 @@ export function startOverSection(ctx) {
   };
 
   const erase = () => lock.run(async () => {
+    if (!(await askGrownUp(ctx, { lead: 'Erase the progress and start over?' }))) { message.textContent = 'Nothing was erased.'; return; }
     showWarning(false);
     try {
       message.textContent = (await startOver(ctx)) ? STARTED_OVER : 'Another window of the game is playing, so nothing was erased.';
     } catch (err) {
       console.error('The progress could not be erased', err);
-      message.textContent = "Erasing didn't work in this browser window, so nothing was erased.";
+      message.textContent = deviceWords(ctx.flavour)("Erasing didn't work in this browser window, so nothing was erased.");
     }
     message.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
   });
 
   const start = h('button', { type: 'button', class: 'gu-button', onClick: () => showWarning(true) }, 'Start over…');
-  const keep = h('button', { type: 'button', class: 'gu-button', onClick: () => showWarning(false) }, 'Keep the progress');
+  const keep = h('button', { type: 'button', class: 'gu-button', 'data-back': 'close', onClick: () => showWarning(false) }, 'Keep the progress');
   const warning = h('div', { class: 'gu-confirm gu-start-over', hidden: true },
     h('p', {}, h('strong', {}, START_OVER_WARNING)),
     h('p', {}, START_OVER_KEEPS),
@@ -50,14 +52,12 @@ export function startOverSection(ctx) {
 
   return h('section', { class: 'gu-setting', 'data-setting': 'start-over' },
     h('h2', { class: 'gu-setting-label' }, 'Start over'),
-    h('p', { class: 'gu-help' }, 'Erases the progress so your reader begins again from the start. The button below only opens a warning; nothing is erased until you say yes there.'),
+    h('p', { class: 'gu-help' }, 'Erases the progress so your child begins again from the start. The button below only opens a warning; nothing is erased until you say yes there.'),
     start,
     warning,
     message);
 }
 
 export function mount(el, ctx, params = {}) {
-  const body = cornerFrame(el, ctx, params, 'start-over');
-  if (body) body.append(startOverSection(ctx));
-  return () => {};
+  return redirectOld('start-over', ctx, params);
 }

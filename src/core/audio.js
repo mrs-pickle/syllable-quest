@@ -1,6 +1,7 @@
 export const CLIP_GAP_MS = 250;
 export const LOAD_TIMEOUT_MS = 8000;
 const UNLOCK_WAIT_MS = 1000;
+const held = (c) => typeof c.state === 'string' && c.state !== 'running' && c.state !== 'closed';
 const WATCHDOG_SLACK_MS = 1000;
 const RECORDING_PREFIX = 'rec:';
 const TIMED_OUT = Symbol('timed out');
@@ -30,6 +31,7 @@ export function createAudio({ manifest, base, store, ctx, fetchFn, onMissing, va
 
   function audioContext() {
     if (context === undefined) {
+      playbackSession();
       try {
         const AudioContextClass = globalThis.AudioContext;
         context = AudioContextClass ? new AudioContextClass() : null;
@@ -60,8 +62,10 @@ export function createAudio({ manifest, base, store, ctx, fetchFn, onMissing, va
 
   async function fetchFile(file, signal) {
     const response = await fetchClip(urlFor(file), signal ? { signal } : undefined);
-    if (!response || !response.ok) throw new Error(`audio file ${file} could not be loaded`);
-    return response.arrayBuffer();
+    if (!response || !(response.ok || response.status === 0)) throw new Error(`audio file ${file} could not be loaded`);
+    const body = await response.arrayBuffer();
+    if (!response.ok && !(body?.byteLength > 0)) throw new Error(`audio file ${file} came back empty`);
+    return body;
   }
 
   function load(c, read) {
@@ -132,7 +136,7 @@ export function createAudio({ manifest, base, store, ctx, fetchFn, onMissing, va
   function untilRunning(c, gen) {
     return new Promise((resolve) => {
       const check = () => {
-        if (c.state === 'suspended' && gen === generation) return;
+        if (held(c) && gen === generation) return;
         waiters.delete(check);
         resolve();
       };
@@ -159,7 +163,7 @@ export function createAudio({ manifest, base, store, ctx, fetchFn, onMissing, va
     interrupted.forget();
     const c = context;
     if (!buffer || !c || gen !== generation) return false;
-    if (c.state === 'suspended') await untilRunning(c, gen);
+    if (held(c)) await untilRunning(c, gen);
     if (gen !== generation || c.state === 'closed') return false;
     endCurrent();
     return new Promise((resolve) => {
@@ -198,22 +202,22 @@ export function createAudio({ manifest, base, store, ctx, fetchFn, onMissing, va
 
   const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+  async function wake(c) {
+    if (c && held(c) && typeof c.resume === 'function') {
+      let resuming;
+      try { resuming = Promise.resolve(c.resume()).catch(() => {}); } catch { resuming = Promise.resolve(); }
+      let timer;
+      await Promise.race([resuming, new Promise((resolve) => { timer = setTimeout(resolve, UNLOCK_WAIT_MS); })]);
+      clearTimeout(timer);
+    }
+    wakeWaiters();
+  }
+
   return {
     async unlock() {
       pressed = true;
-      try {
-        const session = globalThis.navigator?.audioSession;
-        if (session) session.type = 'playback';
-      } catch { }
-      const c = audioContext();
-      if (c && c.state === 'suspended' && typeof c.resume === 'function') {
-        let resuming;
-        try { resuming = Promise.resolve(c.resume()).catch(() => {}); } catch { resuming = Promise.resolve(); }
-        let timer;
-        await Promise.race([resuming, new Promise((resolve) => { timer = setTimeout(resolve, UNLOCK_WAIT_MS); })]);
-        clearTimeout(timer);
-      }
-      wakeWaiters();
+      playbackSession();
+      await wake(audioContext());
     },
 
     unlocked: () => pressed,
@@ -252,6 +256,17 @@ export function createAudio({ manifest, base, store, ctx, fetchFn, onMissing, va
       interrupt();
     },
 
+    async suspend() {
+      interrupt();
+      const c = context;
+      if (!c || c.state !== 'running' || typeof c.suspend !== 'function') return;
+      try { await c.suspend(); } catch { }
+    },
+
+    async resume() {
+      await wake(context ?? null);
+    },
+
     async setOverride(id, blob) {
       recordingBuffers.delete(id);
       badRecordings.delete(id);
@@ -277,6 +292,13 @@ export function createAudio({ manifest, base, store, ctx, fetchFn, onMissing, va
       for (const [id, blob] of found) overrides.set(id, blob);
     },
   };
+}
+
+function playbackSession() {
+  try {
+    const session = globalThis.navigator?.audioSession;
+    if (session && session.type !== 'playback') session.type = 'playback';
+  } catch { }
 }
 
 export function unlockOnGestures(target, audio) {

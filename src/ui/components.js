@@ -1,5 +1,13 @@
 import { artFile } from '../core/art-file.js';
 import { h } from '../core/dom.js';
+import { createArrivalGuard } from '../core/lock.js';
+
+export const TAP_GUARD_MS = 400;
+
+export function createTapGuard() {
+  const arrival = createArrivalGuard({ ms: TAP_GUARD_MS });
+  return (event) => (event?.detail ?? 0) >= 1 && !arrival.allows(event);
+}
 
 export const COPILOT_TURN = Object.freeze({
   read: "Grown-up's turn: did your reader read it?",
@@ -95,9 +103,10 @@ export function keysOnPage(control, onKey) {
 
 export function nextButton({ onNext }) {
   let pressed = false;
+  const tooSoon = createTapGuard();
   const button = (h('button', { type: 'button', class: 'next-button', 'aria-keyshortcuts': 'Enter ArrowRight',
-    onClick: () => {
-      if (pressed) return;
+    onClick: ( event) => {
+      if (pressed || tooSoon(event)) return;
       pressed = true;
       onNext?.();
     } }, h('span', { class: 'next-label' }, 'Next'), h('span', { class: 'next-arrow', 'aria-hidden': 'true' })));
@@ -114,7 +123,8 @@ export function nextButton({ onNext }) {
 }
 
 export function passButton({ onPass }) {
-  return h('button', { type: 'button', class: 'pass-button', onClick: ( event) => onPass?.(event) },
+  const tooSoon = createTapGuard();
+  return h('button', { type: 'button', class: 'pass-button', onClick: ( event) => { if (!tooSoon(event)) onPass?.(event); } },
     h('span', { class: 'pass-mark', 'aria-hidden': 'true' }, '→'), h('span', {}, 'Pass'));
 }
 
@@ -127,6 +137,7 @@ export function copilotBanner({ onRight, onFixed, onNotYet, onHelp, onUndo, help
   const help = h('p', { class: 'copilot-help', id: `copilot-help-${++bannerCount}`, hidden: true }, helpText);
   const rule = h('button', { type: 'button', class: 'copilot-rule', 'aria-label': 'How to judge', 'aria-expanded': 'false', 'aria-controls': help.id,
     onClick: () => { help.hidden = !help.hidden; rule.setAttribute('aria-expanded', String(!help.hidden)); } }, '?');
+  const tooSoon = createTapGuard();
   const keys = {};
   const takeSaid = () => {
     const state = (bannerState.get(banner));
@@ -139,14 +150,14 @@ export function copilotBanner({ onRight, onFixed, onNotYet, onHelp, onUndo, help
   };
   const choice = (key, cls, mark, label, fn) => {
     const button = h('button', { type: 'button', class: ['copilot-choice', cls], 'aria-keyshortcuts': key,
-      onClick: ( event) => { pop(button); fn?.({ event, said: takeSaid() }); } },
+      onClick: ( event) => { if (tooSoon(event)) return; pop(button); fn?.({ event, said: takeSaid() }); } },
     h('span', { class: 'copilot-mark', 'aria-hidden': 'true' }, mark), h('span', {}, label), h('kbd', { 'aria-hidden': 'true' }, key));
     keys[key] = button;
     return button;
   };
   const undo = onUndo
     ? h('button', { type: 'button', class: 'copilot-undo', hidden: true, 'aria-label': 'Undo the last tap', 'aria-keyshortcuts': 'u',
-      onClick: () => { pop(undo); onUndo(); } },
+      onClick: ( event) => { if (tooSoon(event)) return; pop(undo); onUndo(); } },
     h('span', { class: 'copilot-mark', 'aria-hidden': 'true' }, '↶'), h('span', {}, 'Undo'), h('kbd', { 'aria-hidden': 'true' }, 'u'))
     : null;
   if (undo) keys.u = undo;
@@ -214,9 +225,10 @@ export function setUndo(banner, on) {
 export const COPILOT_HOLD = 'Grown-up: Continue, or Undo your last tap.';
 
 export function copilotHold({ onGo, onUndo }) {
+  const tooSoon = createTapGuard();
   const choice = (kind, mark, label, fn, key) => {
     const button = h('button', { type: 'button', class: ['copilot-choice', kind], ...(key ? { 'aria-keyshortcuts': `${key} Enter` } : {}), onClick: ( event) => {
-      if (event.detail >= 2) return;
+      if (event.detail >= 2 || tooSoon(event)) return;
       pop(button);
       fn();
     } },
@@ -240,8 +252,9 @@ export function copilotHold({ onGo, onUndo }) {
 }
 
 export function copilotUndoAside({ onUndo }) {
+  const tooSoon = createTapGuard();
   const button = (h('button', { type: 'button', class: 'copilot-undo', 'aria-label': 'Undo the last tap',
-    onClick: () => { pop(button); onUndo(); } },
+    onClick: ( event) => { if (tooSoon(event)) return; pop(button); onUndo(); } },
   h('span', { class: 'copilot-mark', 'aria-hidden': 'true' }, '↶'), h('span', {}, 'Undo')));
   const aside = (h('div', { class: 'copilot-aside', role: 'group', 'aria-label': "Grown-up's Undo" },
     h('span', { class: 'copilot-aside-label' }, 'Grown-up:'), button));

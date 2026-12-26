@@ -1,10 +1,11 @@
+import { deviceWords } from '../core/wording.js';
 import { finishedSessions, normalizeProfile } from './profile.js';
 import { COAT_KEY, isCoat, normalizeCoat } from './coat.js';
 import { normalizeStates } from './saved.js';
 import { normalizeSettings } from './settings.js';
 import { CURRENT_VERSION, upgrade } from './migrate.js';
 import {
-  BACKUP_KEY_PREFIX, CURRENT_KEY, DEVICE_SETTINGS, MAX_STUDENTS, STUDENTS_KEY, isStudentId, normalizeStudents, splitSettings, studentPrefix,
+  BACKUP_KEY_PREFIX, CURRENT_KEY, DEVICE_SETTINGS, MAX_STUDENTS, STUDENTS_KEY, UID_KEY, isStudentId, isUid, newUid, normalizeStudents, splitSettings, studentPrefix,
 } from './students.js';
 
 
@@ -83,7 +84,7 @@ function parse(text) {
     return { ok: false, error: "That backup was made by a different version of the game, so it can't be loaded here." };
   }
   if (version > VERSION) {
-    return { ok: false, error: `That backup was made by a newer version of the game (version ${version}), so it can't be loaded here. Update the game on this computer, then try again.` };
+    return { ok: false, error: deviceWords()(`That backup was made by a newer version of the game (version ${version}), so it can't be loaded here. Update the game on this computer, then try again.`) };
   }
   data = upgrade('backup', data);
   if (!Array.isArray(data.students)) return { ok: false, error: 'That backup file looks damaged (it has no students), so nothing was changed.' };
@@ -92,6 +93,7 @@ function parse(text) {
     return { ok: false, error: `That backup holds ${data.students.length} students, and a device keeps at most ${MAX_STUDENTS}, so nothing was changed.` };
   }
   const ids = new Set();
+  const uids = new Set();
   const students = [];
   for (const entry of data.students) {
     if (!isPlainObject(entry) || !isStudentId(entry.id) || ids.has(entry.id)) {
@@ -100,8 +102,11 @@ function parse(text) {
     ids.add(entry.id);
     const profile = normalizeProfile(upgrade('profile', entry.profile));
     const { student } = splitSettings(normalizeSettings(upgrade('settings', entry.settings)));
+    const uid = isUid(entry.uid) && !uids.has(entry.uid) ? entry.uid : null;
+    uids.add(uid);
     students.push({
       id: entry.id,
+      uid,
       label: normalizeStudents([{ id: entry.id, label: entry.label }])[0].label ?? '',
       settings: student,
       profile,
@@ -124,7 +129,7 @@ function summarize(backup) {
     hasPin: typeof backup.device.pin === 'string',
     students: backup.students.map((s) => {
       const done = finishedSessions(s.profile);
-      return { id: s.id, label: s.label, stage: s.settings.stage, sessions: done.length, lastSessionDay: done.length ? done[done.length - 1].day : null };
+      return { id: s.id, label: s.label, stage: s.settings.stage, sessions: done.length, lastSessionDay: done.length ? done[done.length - 1].day : null, ...(s.recordings.size > 0 ? { recordings: s.recordings.size } : {}) };
     }),
   };
 }
@@ -146,8 +151,10 @@ export async function exportBackup(store, { includePin = false, now } = {}) {
     const prefix = studentPrefix(id);
     const { student } = splitSettings(normalizeSettings({ ...(await base.get(`${prefix}settings`)) }));
     const recordings = await recordingsOf(base, id);
+    const uid = await base.get(`${prefix}${UID_KEY}`);
     students.push({
       id,
+      ...(isUid(uid) ? { uid } : {}),
       label: label ?? '',
       settings: student,
       profile: normalizeProfile(await base.get(`${prefix}profile`)),
@@ -167,12 +174,12 @@ export async function exportBackup(store, { includePin = false, now } = {}) {
   return text;
 }
 
-export async function importBackup(store, text) {
+export async function importBackup(store, text, { replaceRecordings = false } = {}) {
   const parsed = parse(text);
   if (!parsed.ok) return parsed;
   const { backup } = parsed;
   const base = baseOf(store);
-  const nothingChanged = { ok: false, error: "The backup couldn't be saved in this browser window, so nothing was changed." };
+  const nothingChanged = { ok: false, error: deviceWords()("The backup couldn't be saved in this browser window, so nothing was changed.") };
   const touched = [];
   try {
     for (const s of backup.students) {
@@ -185,6 +192,7 @@ export async function importBackup(store, text) {
     const writes = new Map();
     for (const s of backup.students) {
       const prefix = studentPrefix(s.id);
+      writes.set(`${prefix}${UID_KEY}`, s.uid ?? newUid());
       writes.set(`${prefix}settings`, s.settings);
       writes.set(`${prefix}profile`, s.profile);
       writes.set(`${prefix}states`, s.states);
@@ -207,7 +215,9 @@ export async function importBackup(store, text) {
       if (/^s:s[1-9][0-9]{0,3}:/.test(key) && !writes.has(key) && !key.startsWith(BACKUP_KEY_PREFIX)) entries.push([key, undefined]);
     }
     const keepIds = new Set(backup.students.map((s) => s.id));
-    const dropped = (await base.blobIds()).filter((id) => /^s:s[1-9][0-9]{0,3}:/.test(id) && !keepIds.has(id.split(':')[1]));
+    const inFile = new Set(backup.students.flatMap((s) => [...s.recordings.keys()].map((clip) => `${studentPrefix(s.id)}${RECORDING_PREFIX}${clip}`)));
+    const dropped = (await base.blobIds()).filter((id) => /^s:s[1-9][0-9]{0,3}:/.test(id)
+      && (!keepIds.has(id.split(':')[1]) || (replaceRecordings && id.startsWith(`${studentPrefix(id.split(':')[1])}${RECORDING_PREFIX}`) && !inFile.has(id))));
     await base.setMany(entries);
     for (const id of dropped) await base.delBlob(id);
   } catch {

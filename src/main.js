@@ -1,23 +1,25 @@
 import { openStore } from './core/storage.js';
 import { createOneWindow, flagFailedSaves } from './core/one-window.js';
 import { loadContent } from './content/load.js';
-import { readSaved } from './profile/saved.js';
 import { createStudentStore } from './profile/students.js';
 import { migrateToStudents } from './profile/migrate.js';
-import { switchStudent } from './profile/switch-student.js';
+import { readForPlay, saveOrHold, switchStudent } from './profile/switch-student.js';
 import { todayFrom } from './core/dates.js';
 import { createRng } from './core/rng.js';
 import { createAudio, unlockOnGestures } from './core/audio.js';
 import { createVoice } from './core/voice.js';
+import { watchLifecycle } from './core/lifecycle.js';
+import { isNative, nativePlugin } from './core/platform.js';
 import { buildScript } from './content/voice-script.js';
 import * as graphemes from './curriculum/graphemes.js';
 import { createRouter, parseLaunch } from './core/router.js';
-import { mountStage, applyComfort } from './core/stage.js';
+import { mountStage, applyComfort, isFreeScene } from './core/stage.js';
 import { h } from './core/dom.js';
 import { speakerButton, fullscreenButton } from './ui/components.js';
 import { createHome, homeParams } from './ui/home.js';
 import { createMute } from './ui/mute.js';
 import { takeReturn } from './offline.js';
+import { watchBack } from './ui/back.js';
 import { loadScene } from './scenes/index.js';
 import { createSay } from './core/say.js';
 
@@ -104,7 +106,7 @@ async function boot() {
   if (playing) await migrateToStudents(store.base, { day: () => todayFrom(launch.dayOffset) });
   await store.reload();
   await audio.reloadOverrides();
-  const { settings, profile, states, today, coat } = await readSaved(store);
+  const { settings, profile, states, today, coat } = await readForPlay(store);
 
   let replay = null;
   let replayGap;
@@ -139,10 +141,11 @@ async function boot() {
     get day() { return todayFrom(launch.dayOffset); },
     rng: createRng(Date.now()),
     saveFailed: false,
-    async save(extra) {
+    async save(extra, options) {
       applyComfort(stage.el, game.settings);
-      return windows.save(extra);
+      return windows.save(extra, options);
     },
+    hold: windows.hold,
     onLeave(gather) {
       catchUp = gather;
       return () => { if (catchUp === gather) catchUp = null; };
@@ -150,9 +153,11 @@ async function boot() {
     onHome: home.ask,
     async playHere() {
       await windows.takeOver();
-      await migrateToStudents(store.base, { day: () => todayFrom(launch.dayOffset) });
-      await store.reload();
-      Object.assign(game, await readSaved(store));
+      await windows.hold(async () => {
+        await migrateToStudents(store.base, { day: () => todayFrom(launch.dayOffset) });
+        await store.reload();
+        Object.assign(game, await readForPlay(store));
+      });
       await audio.reloadOverrides();
       applyComfort(stage.el, game.settings);
       away = false;
@@ -160,7 +165,7 @@ async function boot() {
     },
     async useStudent(id) {
       await switchTo(() => store.use(id));
-      await game.save();
+      await saveOrHold(game);
     },
     async newStudent() {
       await switchTo(() => { store.startNew(); });
@@ -181,14 +186,21 @@ async function boot() {
   };
   game.router = createRouter(sceneLayer, game, {
     load: loadScene,
-    onNavigate: (name) => { voice.stop(); setReplay(null); home.arrived(name); mute.arrived(name); markStudent(); },
+    onNavigate: (name) => { voice.stop(); setReplay(null); stage.setFree(isFreeScene(name)); home.arrived(name); mute.arrived(name); markStudent(); },
   });
 
   unlockOnGestures(window, audio);
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState !== 'hidden') windows.check().catch((err) => console.error('The saved progress could not be read', err));
-    else if (catchUpNow()) saveHidden().catch((err) => console.error('Progress could not be saved', err));
+  const app = nativePlugin('App');
+  const lifecycle = watchLifecycle({ doc: document, app });
+  lifecycle.on('hidden', () => {
+    if (catchUpNow()) saveHidden().catch((err) => console.error('Progress could not be saved', err));
+    if (isNative()) { voice.stop(); audio.suspend().catch(() => {}); }
   });
+  lifecycle.on('visible', () => {
+    windows.check().catch((err) => console.error('The saved progress could not be read', err));
+    if (isNative()) audio.resume().catch(() => {});
+  });
+  watchBack(app, document);
   window.addEventListener('pagehide', () => {
     if (document.visibilityState === 'visible' && catchUpNow()) windows.flush().catch((err) => console.error('Progress could not be saved', err));
   });

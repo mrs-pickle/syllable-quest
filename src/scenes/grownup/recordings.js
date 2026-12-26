@@ -1,5 +1,7 @@
 import { h } from '../../core/dom.js';
 import { SPEAKABLE } from '../../core/voice.js';
+import { deviceWords } from '../../core/wording.js';
+import { safetyCopyWithout } from '../../profile/students.js';
 import { cornerFrame } from './gate.js';
 
 const SCRIPT_URL = 'voice/script.json';
@@ -100,6 +102,7 @@ export function mount(el, ctx, params = {}) {
 
   const message = h('p', { class: 'gu-saved', role: 'status', 'aria-live': 'polite' });
   const say = (t) => { message.textContent = t; };
+  const dx = deviceWords(ctx.flavour);
   const summary = h('p', { class: 'gu-hint' });
   const text = ( id) => clipText(id, script);
 
@@ -213,7 +216,7 @@ export function mount(el, ctx, params = {}) {
       await ctx.store.putBlob(RECORDING_PREFIX + id, blob);
     } catch (err) {
       console.error(`The recording of ${id} could not be saved`, err);
-      say("The recording couldn't be saved in this browser window. Press Keep to try again, or Redo.");
+      say(dx("The recording couldn't be saved in this browser window. Press Keep to try again, or Redo."));
       return;
     }
     if (active !== rec) return;
@@ -239,9 +242,14 @@ export function mount(el, ctx, params = {}) {
     confirming = null;
     try {
       await ctx.store.delBlob(RECORDING_PREFIX + id);
+      const base = ctx.store.base;
+      if (base && typeof ctx.store.student === 'string') {
+        const entries = await safetyCopyWithout(base, ctx.store.student, id);
+        if (entries.length > 0) await base.setMany(entries);
+      }
     } catch (err) {
       console.error(`The recording of ${id} could not be deleted`, err);
-      say("The recording couldn't be deleted in this browser window.");
+      say(dx("The recording couldn't be deleted in this browser window."));
       refresh();
       return;
     }
@@ -319,8 +327,10 @@ export function mount(el, ctx, params = {}) {
   const search = (h('input', { class: 'gu-input gu-search', type: 'search', placeholder: 'Find a clip, or type "mine"', 'aria-label': 'Find a clip', autocomplete: 'off' }));
 
   body.append(
-    h('p', {}, 'Record a clip in your own voice and it replaces the game\'s clip everywhere, including where the game would otherwise use the computer\'s voice. Press Record, say it, press Stop, then listen. Keep saves it; Redo tries again. Sounds should have no extra "uh": /b/, not "buh".'),
-    h('p', { class: 'gu-hint' }, 'The microphone is asked for only when you press Record. Recordings are saved in this browser for the student playing now, and Backup includes them (the backup file can be up to 20 MB). Delete recording brings back the game\'s own clip.'),
+    h('p', {}, 'Record a clip in your own voice and it replaces the game\'s clip everywhere, even where the game would use the computer\'s voice.'),
+    h('p', {}, 'Press Record, say it, press Stop, then listen. Keep saves it; Redo tries again. Sounds should have no extra "uh": /b/, not "buh".'),
+    h('p', { class: 'gu-help' }, 'The microphone is asked for only when you press Record. Delete recording brings back the game\'s own clip.'),
+    h('p', { class: 'gu-hint' }, 'Recordings are saved in this browser for the student playing now. Backup includes them (the file can be up to 20 MB).'),
     summary,
     message,
     search,

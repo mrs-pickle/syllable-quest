@@ -519,7 +519,7 @@ export function createRunner({ ctx, plan, today, deps = {}, handlers = {} }) {
 
   function finish() {
     let p = profile();
-    const next = nextStage(ctx.settings, p.gates ?? []);
+    const next = ctx.settings.autoMoveUp === false ? { moved: false, stage: ctx.settings.stage } : nextStage(ctx.settings, p.gates ?? []);
     if (next.moved) {
       ctx.settings = { ...ctx.settings, stage: next.stage };
       p = withPointer(p, day, next.stage, 'mastered');
@@ -769,7 +769,7 @@ export function runSession(el, ctx, deps = {}) {
   }
 
   async function start() {
-    const adv = nextStage(ctx.settings, ctx.profile.gates ?? []);
+    const adv = ctx.settings.autoMoveUp === false ? { moved: false, stage: ctx.settings.stage } : nextStage(ctx.settings, ctx.profile.gates ?? []);
     if (adv.moved) {
       ctx.settings = { ...ctx.settings, stage: adv.stage };
       ctx.profile = withPointer(ctx.profile, day, adv.stage, 'mastered');

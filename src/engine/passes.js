@@ -24,9 +24,14 @@ export function isPassRecord(value) {
 const keyOf = ({ id, mode }) => `${id}#${mode}`;
 
 function trimmed(list) {
-  const kept = [...list];
-  while (kept.length > KEPT_MAX) kept.splice(Math.max(0, kept.findIndex((r) => r.closed !== null)), 1);
-  return kept;
+  const excess = list.length - KEPT_MAX;
+  if (excess <= 0) return [...list];
+  let closedToDrop = Math.min(excess, list.filter((r) => r.closed !== null).length);
+  const rest = list.filter((r) => {
+    if (closedToDrop > 0 && r.closed !== null) { closedToDrop -= 1; return false; }
+    return true;
+  });
+  return rest.slice(rest.length - KEPT_MAX);
 }
 
 export function normalizePasses(list) {

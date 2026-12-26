@@ -1,148 +1,65 @@
 import { h } from '../../core/dom.js';
-import { createRng } from '../../core/rng.js';
-import { buildSession } from '../../engine/session-builder.js';
-import { GATE_KINDS, stageStatus } from '../../engine/mastery.js';
-import { waitingPasses } from '../../engine/passes.js';
-import { landName } from '../../ui/terms.js';
-import { STAGES } from '../../curriculum/stages.js';
+import { createLock } from '../../core/lock.js';
+import { childWords } from '../../ui/child-words.js';
 import { cornerFrame } from './gate.js';
-import { stageName, stallText } from './progress.js';
+import { STATUS_WORDS, backupNudge, readLastBackup, summary, weekLine } from './summary.js';
 
-export const STEP_NAMES = Object.freeze({
-  soundcheck: 'Sound Check', discovery: 'Discovery', bridge: 'Bridge Builder', break: 'Break', clansort: 'Clan Sort',
-  trickster: 'Trickster', wordbook: 'Word Book', storypage: 'Story Page',
-});
+export const CHECK_NOT_DONE = 'About 8 minutes, with you scoring. It finds where your child should start.';
 
-const COACH_FALLBACK = Object.freeze({
-  soundcheck: 'What sound does this card make? Can you say it while you trace it?',
-  discovery: 'What do you notice about these words? Which part is new?',
-  bridge: 'Where could this word split? What does the vowel say in each part?',
-  clansort: 'Which banner fits this part? What does its vowel do?',
-  trickster: 'Which part of this word breaks the rule?',
-  wordbook: 'Say the word slowly. What sounds do you hear, one at a time?',
-  storypage: 'Read the pattern words first. Does the line sound like something a person would say?',
-});
-
-function wordRec(content, word) {
-  if (content?.byWord instanceof Map) return content.byWord.get(word);
-  return (Array.isArray(content?.words) ? content.words : []).find(( w) => w?.w === word);
-}
-
-export function todaysPlan(ctx) {
-  const stored = ctx.today?.plan;
-  if (stored && Array.isArray(stored.steps) && ctx.today.day === ctx.day && ctx.today.stage === ctx.settings?.stage) {
-    return { plan: stored, saved: true };
-  }
-  try {
-    const plan = buildSession({ content: ctx.content, states: ctx.states, settings: ctx.settings, profile: ctx.profile, day: ctx.day, rng: createRng(ctx.day) });
-    return Array.isArray(plan?.steps) && plan.steps.length > 0 ? { plan, saved: false } : null;
-  } catch (err) {
-    console.error("Today's plan could not be built", err);
-    return null;
-  }
-}
-
-const minutesText = (ms) => `${Math.round(ms / 30000) / 2} min`;
-
-export function coachLinesFor(ctx, stage, activity) {
-  const lines = (ctx.content?.coach?.[stage]?.[activity] ?? []).map(( l) => l?.text).filter(( t) => typeof t === 'string' && t !== '');
-  if (lines.length > 0) return lines;
-  const fallback = (COACH_FALLBACK)[activity];
-  return fallback ? [fallback] : [];
-}
-
-export function wordBookScript(plan, content) {
-  const step = (Array.isArray(plan?.steps) ? plan.steps : []).find(( s) => s.activity === 'wordbook');
-  const out = [];
-  for (const item of Array.isArray(step?.items) ? step.items : []) {
-    const data = item?.data ?? {};
-    if (typeof data.word === 'string') {
-      const rec = wordRec(content, data.word);
-      const parts = Array.isArray(rec?.parts) && rec.parts.length > 1 ? ` (${rec.parts.join('-')})` : '';
-      const sounds = Array.isArray(rec?.segs) ? rec.segs.map(( s) => s[0]).join(' ') : '';
-      out.push({
-        word: data.word,
-        say: `Say: ${data.word}. Your reader repeats it, taps the syllables${parts}, then says each letter while writing each syllable.`,
-        cue: typeof data.cue === 'string' && data.cue !== '' ? data.cue : null,
-        listen: sounds ? `Listen for each sound, in order: ${sounds}.` : 'Listen for each sound, in order.',
-        counts: item.focus === true,
-      });
-    } else if (data.sentence && typeof data.sentence.text === 'string') {
-      out.sentence = { text: data.sentence.text, targets: Array.isArray(data.sentence.targets) ? data.sentence.targets : [] };
-    }
-  }
-  return out;
-}
-
-function stallLines(ctx, stage) {
-  const status = (stageStatus(Array.isArray(ctx.profile?.gates) ? ctx.profile.gates : [], stage));
-  return GATE_KINDS.filter((kind) => status[kind].failsSincePass >= 3).map((kind) => stallText(stage, kind, status[kind].failsSincePass));
-}
-
-export function todaySections(ctx, deps = { print: () => globalThis.print?.() }) {
-  const made = todaysPlan(ctx);
-  const passes = Array.isArray(ctx.profile?.passes) ? ctx.profile.passes : [];
-  const waiting = waitingPasses(ctx.profile ?? {}, ctx.day).length;
-  const passedToday = passes.filter(( r) => r?.day === ctx.day).length;
-  const passLine = h('p', { class: 'gu-pass-count', 'data-part': 'passes' },
-    `Passes: ${passedToday} passed today. ${waiting} waiting to come back in a later lesson.`);
-  if (!made) {
-    return [passLine, h('p', { class: 'gu-empty' }, "Today's plan is not ready yet. Open the game's map and start a lesson, then come back.")];
-  }
-
-  const { plan, saved } = made;
-  const stage = STAGES[plan.stageIndex] ?? STAGES.find((s) => s.id === plan.stage);
-  const flags = stallLines(ctx, plan.stage);
-  const script = wordBookScript(plan, ctx.content);
-  const heading = h('p', { class: 'gu-plan-head', 'data-part': 'stage' },
-    `${stageName(plan.stage)}${stage ? ` in ${landName(stage.land, ctx.settings?.terms)}` : ''}. About ${plan.minutes} minutes.`);
-
-  const steps = plan.steps.map(( step, i) => {
-    const name = (STEP_NAMES)[step.activity] ?? step.activity;
-    const coach = step.activity === 'break' ? [] : coachLinesFor(ctx, plan.stage, step.activity);
-    return h('li', { class: 'gu-step', 'data-step': step.activity },
-      h('h3', { class: 'gu-step-name' }, `${i + 1}. ${name}`),
-      h('span', { class: 'gu-step-meta' }, step.activity === 'break' ? minutesText(step.budgetMs) : `${step.items.length} ${step.items.length === 1 ? 'item' : 'items'}, ${minutesText(step.budgetMs)}`),
-      coach.length > 0 ? h('ul', { class: 'gu-coach' }, coach.map((line) => h('li', {}, line))) : null);
-  });
-
-  const scriptView = script.length === 0 && !script.sentence
-    ? h('p', { class: 'gu-empty' }, 'There is no Word Book entry in the plan.')
-    : h('div', { class: 'gu-script' },
-      h('ol', { class: 'gu-script-words' }, script.map((entry) => h('li', { class: 'gu-script-word', 'data-word': entry.word },
-        h('p', {}, entry.say),
-        entry.cue ? h('p', { class: 'gu-script-cue' }, `Cue: ${entry.cue}.`) : null,
-        h('p', { class: 'gu-script-listen' }, entry.listen),
-        h('p', { class: 'gu-script-note' }, entry.counts ? 'This word counts toward the Writing check.' : 'Review word: not part of the check.')))),
-      script.sentence ? h('div', { class: 'gu-script-sentence' },
-        h('p', {}, `Say the sentence in short pieces: ${script.sentence.text}`),
-        h('p', {}, 'Listen for a capital letter at the start and a full stop at the end.'),
-        script.sentence.targets.length > 0 ? h('p', { class: 'gu-script-listen' }, `Check these words: ${script.sentence.targets.join(', ')}.`) : null) : null);
-
-  const root = h('section', { class: 'gu-printable', 'data-print': 'script' },
-    h('h2', { class: 'gu-subtitle' }, 'Word Book script'),
-    h('p', { class: 'gu-hint' }, 'Read each word aloud. Your reader writes it on paper, then you check the page together.'),
-    scriptView,
-    h('p', { class: 'gu-hint gu-screen-only' }, saved ? 'These are the words in the lesson that is under way today.' : 'The lesson has not started, so this is a preview: the words may change when it does.'),
-    h('button', { type: 'button', class: 'gu-button gu-small gu-screen-only', onClick: () => {
-      const page = root.closest?.('.grownup');
-      page?.setAttribute('data-printing', 'script');
-      try { deps.print(); } finally { page?.removeAttribute('data-printing'); }
-    } }, 'Print the Word Book script'));
-
-  return [
-    passLine,
-    ...flags.map((text) => h('p', { class: 'gu-stall', role: 'note', 'data-part': 'stall' }, text)),
-    heading,
-    h('h2', { class: 'gu-subtitle' }, "Today's plan"),
-    h('ol', { class: 'gu-steps' }, steps),
-    root,
-  ];
+function stageBar(done, of) {
+  const percent = of === 0 ? 0 : Math.round((done / of) * 100);
+  return h('div', { class: 'gu-stage-bar', role: 'progressbar', 'aria-label': 'Checks done in this stage', 'aria-valuemin': '0', 'aria-valuemax': String(of), 'aria-valuenow': String(done), 'aria-valuetext': `${done} of ${of} checks done` },
+    h('div', { class: 'gu-stage-bar-fill', style: `width: ${percent}%` }));
 }
 
 export function mount(el, ctx, params = {}) {
   const body = cornerFrame(el, ctx, params, 'today');
   if (!body) return () => {};
-  body.append(...todaySections(ctx));
-  return () => {};
+  const cw = childWords(ctx);
+  const lock = createLock();
+  const s = summary(ctx);
+  const go = (scene, p = { unlocked: true }) => {
+    lock.run(() => ctx.router.go(scene, p)).catch((err) => console.error(`"${scene}" could not open`, err));
+  };
+  let alive = true;
+
+  const nudge = h('p', { class: 'gu-nudge', role: 'status', hidden: true });
+  if (s.anySessions) {
+    readLastBackup(ctx).then((last) => {
+      const line = backupNudge(last, Number.isFinite(ctx.day) ? ctx.day : 0);
+      if (!alive || line === '') return;
+      nudge.textContent = line;
+      nudge.hidden = false;
+    }).catch(() => {});
+  }
+
+  const card = h('section', { class: 'gu-setting gu-status-card', 'data-part': 'status' },
+    h('h2', { class: 'gu-today-big' }, `Stage ${s.stage.n} of ${s.stage.of}: ${s.stage.name}`),
+    h('p', { class: 'gu-hint' }, s.stage.land),
+    stageBar(s.stage.done, s.stage.checks),
+    h('p', { class: 'gu-week', 'data-part': 'week' }, weekLine(s.week)),
+    s.help.length === 0 ? null : h('p', { class: 'gu-needs-help', 'data-part': 'help' }, h('strong', {}, 'Needs a little help: '), s.help.join(', '), '.'));
+
+  const check = s.readingCheckDone ? null : h('section', { class: 'gu-setting gu-check-card gu-not-done', 'data-part': 'reading-check' },
+    h('h2', { class: 'gu-setting-label' }, 'Reading check not done yet'),
+    h('p', { class: 'gu-help' }, cw(CHECK_NOT_DONE)),
+    h('button', { type: 'button', class: 'gu-button', 'data-open': 'placement', onClick: () => go('placement', { retake: true, back: 'grownup/today' }) }, 'Do the Reading check'));
+
+  const skills = h('section', { class: 'gu-skills', 'data-part': 'skills' },
+    h('h2', { class: 'gu-subtitle' }, 'Skills in this stage'),
+    h('ul', { class: 'gu-skill-list' }, s.skills.map((skill) => h('li', {},
+      h('button', { type: 'button', class: ['gu-skill-row', skill.stuck && 'gu-skill-stuck'], 'data-skill': skill.kind, onClick: () => go('grownup/skill', { unlocked: true, kind: skill.kind }) },
+        h('span', { class: 'gu-skill-name' }, skill.name),
+        h('span', { class: ['gu-chip', `gu-chip-${skill.status}`] }, STATUS_WORDS[skill.status]),
+        h('span', { class: 'gu-skill-line' }, skill.line),
+        h('span', { class: 'gu-row-go', 'aria-hidden': 'true' }, '›'))))));
+
+  const links = [['plan', "Today's lesson plan and coach questions"]];
+  if (s.passesWaiting > 0) links.push(['passes', `Words to try again (${s.passesWaiting})`]);
+  links.push(['progress', 'Stages and lands'], ['tricky', 'Tricky pairs']);
+  const more = h('ul', { class: 'gu-detail-rows' }, links.map(([name, label]) => h('li', {},
+    h('button', { type: 'button', class: 'gu-link', 'data-open': name, onClick: () => go(`grownup/${name}`) }, `${label} ›`))));
+
+  body.append(...[nudge, card, check, skills, more].filter((node) => node !== null));
+  return () => { alive = false; };
 }

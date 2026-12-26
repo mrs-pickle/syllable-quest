@@ -6,7 +6,7 @@ import { PHONEMES, phonemeCodes } from '../curriculum/phonemes.js';
 import { CONFUSIONS } from '../engine/tricky-pairs.js';
 import { parseKey } from '../engine/keys.js';
 import { createRng } from '../core/rng.js';
-import { artImage, tile } from '../ui/components.js';
+import { artImage, createTapGuard, tile } from '../ui/components.js';
 import { coachText } from '../ui/terms.js';
 import { PADS, usePaperToday, writesOnScreen, writingLine, writingPad } from '../ui/writing-pad.js';
 import { chooseOne, createActivityView, createOnce, judgeAloud, offerPass, runRound, secondClick, showNext, untilHerTurn } from './kit.js';
@@ -150,6 +150,10 @@ function withLedger(hooks, focusKeys) {
       const right = result?.correct === true && result?.helped !== true;
       ledger.push({ key: parseKey(key) ? key : `${key}#${mode}`, right, self: right && result?.self === true });
     },
+    pass( key, mode) {
+      ledger.push({ key: parseKey(key) || !mode ? key : `${key}#${mode}`, right: false, self: false });
+      return hooks.pass?.(key, mode);
+    },
   };
   if (typeof hooks.undo === 'function') {
     wrapped.undo = ( ...args) => {
@@ -257,9 +261,10 @@ async function seeCard(view, item, shared, canUndo) {
   const clicked = new Promise((resolve) => { checked = resolve; });
   let hearing = false;
   let stopPass = () => {};
+  const tooSoon = createTapGuard();
   const target = h('button', { type: 'button', class: 'sound-card', 'aria-label': 'Check the sound of this card',
     onClick: ( event) => {
-      if (hearing || secondClick(event)) return;
+      if (hearing || secondClick(event) || tooSoon(event)) return;
       view.lock.run(async () => {
         if (hearing) return;
         hearing = true;

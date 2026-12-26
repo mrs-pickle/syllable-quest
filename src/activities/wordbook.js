@@ -1,7 +1,7 @@
 import { h } from '../core/dom.js';
 import { madeUpId, redId, sentenceId, wordId } from '../core/voice-ids.js';
 import { parseKey } from '../engine/keys.js';
-import { nextButton, scrollCue, speakerButton, takeBackButton, tile } from '../ui/components.js';
+import { createTapGuard, nextButton, scrollCue, speakerButton, takeBackButton, tile } from '../ui/components.js';
 import { inkThumbnail, PADS, syllableDividers, usePaperToday, writesOnScreen, writingLine, writingPad } from '../ui/writing-pad.js';
 import { createActivityView, offerPass, sayPick, typeToPick } from './kit.js';
 
@@ -176,15 +176,20 @@ export async function run(el, ctx, round, hooks) {
     }
     if (!view.live()) return;
 
+    const passedFocus = items.filter((i) => passed.has(i.key) && i.focus)
+      .reduce((n, i) => n + (i.data.sentence ? (i.data.sentence.targets ?? []).length : 1), 0);
     const toCheck = items.filter((i) => !passed.has(i.key));
-    if (toCheck.length === 0) return;
+    if (toCheck.length === 0) {
+      if (passedFocus > 0) hooks?.gate?.('write', { right: 0, total: passedFocus, self: 0 });
+      return;
+    }
     progress(0.75);
     say('v.wordbook.check');
     const marks = await checkPage(view, toCheck, content, inks);
     if (!view.live()) return;
 
     let right = 0;
-    let total = 0;
+    let total = passedFocus;
     let self = 0;
     for (const item of toCheck) {
       const entry = (marks.get(item.key));
@@ -228,8 +233,9 @@ function checkPage(view, items, content, inks) {
   return new Promise((resolve) => {
     const state = new Map();
     const boxes = new Map();
-    const done = h('button', { type: 'button', class: ['copilot-choice', 'yes', 'wb-done'], disabled: true, onClick: () => {
-      if (done.disabled) return;
+    const tooSoon = createTapGuard();
+    const done = h('button', { type: 'button', class: ['copilot-choice', 'yes', 'wb-done'], disabled: true, onClick: ( event) => {
+      if (done.disabled || tooSoon(event)) return;
       done.disabled = true;
       for (const [key, entry] of state) entry.said = String(boxes.get(key)?.value ?? '').trim();
       resolve(state);

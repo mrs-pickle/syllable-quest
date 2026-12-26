@@ -8,6 +8,8 @@ export function fitScale(width, height) {
   return Number.isFinite(scale) && scale > 0 ? scale : 1;
 }
 
+export const isFreeScene = (name) => typeof name === 'string' && name.startsWith('grownup/');
+
 export function mountStage(root) {
   const doc = root.ownerDocument;
   const el = doc.createElement('div');
@@ -16,7 +18,13 @@ export function mountStage(root) {
   root.replaceChildren(el);
 
   let scale = 1;
+  let free = false;
   const fit = () => {
+    if (free) {
+      scale = 1;
+      el.style.transform = '';
+      return;
+    }
     scale = fitScale(root.clientWidth, root.clientHeight);
     el.style.transform = `translate(-50%, -50%) scale(${scale})`;
   };
@@ -24,7 +32,13 @@ export function mountStage(root) {
   const view = doc.defaultView;
   if (view?.ResizeObserver) new view.ResizeObserver(fit).observe(root);
   else view?.addEventListener('resize', fit);
-  return { el, scale: () => scale };
+  const setFree = (on) => {
+    free = on === true;
+    if (free) el.setAttribute('data-free', '');
+    else el.removeAttribute('data-free');
+    fit();
+  };
+  return { el, scale: () => scale, setFree };
 }
 
 export function applyComfort(el, { spacing, tint } = {}) {

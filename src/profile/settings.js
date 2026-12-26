@@ -22,6 +22,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   tipsSeen: Object.freeze({}),
   muted: false,
   breakStyle: MIX_IT_UP,
+  autoMoveUp: true,
 });
 
 export const SESSION_MINUTES = Object.freeze([15, 20, 25]);
@@ -66,7 +67,7 @@ const SETTING_TYPES = Object.freeze({
   version: 'number', stage: 'number', sessionMinutes: 'number', copilot: 'boolean', pin: 'string', terms: 'string',
   termsAsked: 'boolean', placeholderVoice: 'boolean', voiceRate: 'number', comfort: 'object', paperBackup: 'boolean',
   pickSounds: 'boolean', writeOnScreen: 'boolean', doseOverride: 'number', tipsSeen: 'object', muted: 'boolean',
-  breakStyle: 'string',
+  breakStyle: 'string', autoMoveUp: 'boolean',
 });
 const NULLABLE = Object.freeze(['pin', 'doseOverride']);
 
@@ -100,5 +101,6 @@ export function normalizeSettings(raw) {
     tipsSeen: tipsSeen(r.tipsSeen),
     muted: bool(r.muted, d.muted),
     breakStyle: oneOf(r.breakStyle, [MIX_IT_UP, ...BREAK_STYLES], d.breakStyle),
+    autoMoveUp: bool(r.autoMoveUp, d.autoMoveUp),
   };
 }

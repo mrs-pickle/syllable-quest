@@ -1,6 +1,6 @@
 import { h } from '../core/dom.js';
 import { createLock } from '../core/lock.js';
-import { artImage, artUrl, copilotBanner, copilotHold, copilotUndoAside, keysOnPage, nextButton, passButton, setUndo } from '../ui/components.js';
+import { artImage, artUrl, copilotBanner, copilotHold, copilotUndoAside, createTapGuard, keysOnPage, nextButton, passButton, setUndo } from '../ui/components.js';
 import { apprenticeArt } from '../scenes/start.js';
 import { coatOf, isCoat, readCoat } from '../profile/coat.js';
 import { HELP_TIPS, markTipSeen, offerTips, TURN_TIPS } from '../ui/tips.js';
@@ -247,8 +247,12 @@ function wiggle(el) {
   el.classList.add('wiggle');
 }
 
+const drawn = new WeakMap();
+
 export function untilHerTurn(choices) {
+  const tooSoon = createTapGuard();
   for (const c of choices) {
+    drawn.set(c.el, tooSoon);
     c.el.classList.add('not-yet');
     c.el.setAttribute('aria-disabled', 'true');
     c.el.addEventListener('click', () => { if (notYet(c.el)) wiggle(c.el); });
@@ -303,7 +307,11 @@ export function chooseOne(view, { choices, answer, hint, reward, praise, praiseL
       }
       view.choosing(true);
     });
-    for (const c of choices) c.el.addEventListener('click', (event) => { if (!notYet(c.el) && !secondClick(event)) pick(c.value); });
+    const fresh = createTapGuard();
+    for (const c of choices) {
+      const tooSoon = drawn.get(c.el) ?? fresh;
+      c.el.addEventListener('click', (event) => { if (!notYet(c.el) && !secondClick(event) && !tooSoon(event)) pick(c.value); });
+    }
     herTurn(choices);
     if (keyboard) stopKeys = typeToPick(choices.map(c => c.value), pick, view.root);
     stopPass = offerPass(view, () => {

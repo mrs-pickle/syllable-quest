@@ -1,5 +1,7 @@
+import { sentencesOf } from '../content/voice-script.js';
 import { h } from '../core/dom.js';
-import { noMenu, scrollCue } from '../ui/components.js';
+import { passageSentenceId } from '../core/voice-ids.js';
+import { createTapGuard, noMenu, scrollCue } from '../ui/components.js';
 
 export const LONG_PRESS_MS = 500;
 
@@ -7,6 +9,11 @@ export const MARK = Object.freeze({ ok: 'ok', missed: 'missed', fixed: 'fixed' }
 
 export function passageLines(text) {
   return String(text ?? '').trim().split(/(?<=[.!?]["”’']?)\s+(?=["“‘']?[A-Z])/).filter(line => line !== '');
+}
+
+export function passageClips(passage) {
+  let n = 0;
+  return passageLines(passage.text).map(line => sentencesOf(line).map(() => passageSentenceId(passage.id, ++n)));
 }
 
 export function passageWords(text) {
@@ -37,6 +44,7 @@ export function missCounter({ text, onDone, title, doneLabel = 'Done', longPress
   const words = passageWords(text);
   const marks = words.map(() => MARK.ok);
   let finished = false;
+  const tooSoon = createTapGuard();
   const summary = h('p', { class: 'miss-summary', 'aria-live': 'polite' });
   const refresh = () => {
     const t = tally(words, marks);
@@ -53,8 +61,8 @@ export function missCounter({ text, onDone, title, doneLabel = 'Done', longPress
     let held = false;
     const button = h('button', { type: 'button', class: 'miss-word',
       onContextmenu: noMenu,
-      onClick: () => {
-        if (finished) return;
+      onClick: ( event) => {
+        if (finished || tooSoon(event)) return;
         if (held) { held = false; return; }
         mark(i, MARK.missed);
         paint(button, i);
@@ -89,8 +97,8 @@ export function missCounter({ text, onDone, title, doneLabel = 'Done', longPress
     const line = words[i].line;
     (lines[line] ??= h('p', { class: 'miss-line' })).append(button, ' ');
   });
-  const done = h('button', { type: 'button', class: ['copilot-choice', 'yes', 'miss-done'], onClick: () => {
-    if (finished) return;
+  const done = h('button', { type: 'button', class: ['copilot-choice', 'yes', 'miss-done'], onClick: ( event) => {
+    if (finished || tooSoon(event)) return;
     finished = true;
     done.disabled = true;
     onDone(tally(words, marks));

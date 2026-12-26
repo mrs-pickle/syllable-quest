@@ -32,7 +32,7 @@ export function mount(el, ctx, params = {}) {
   if (!body) return () => {};
   const passes = inOrder(ctx.profile.passes ?? []);
   body.append(
-    h('p', { class: 'gu-hint' }, 'What was passed, and where each one stands. A pass is not scored.'),
+    h('p', { class: 'gu-hint' }, 'What was passed, and where each one stands. A pass counts as a miss in the stage checks.'),
     passes.length === 0 ? h('p', { class: 'gu-empty' }, 'No passes yet.') : h('table', { class: 'gu-table' },
       h('thead', {}, h('tr', {}, h('th', {}, 'What'), h('th', {}, 'Passed on'), h('th', {}, 'Lessons'), h('th', {}, 'Where it stands'))),
       h('tbody', {}, passes.map((record) => h('tr', {},

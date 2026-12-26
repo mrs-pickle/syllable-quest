@@ -1,7 +1,8 @@
 import { h } from '../../core/dom.js';
 import { LANDS } from '../../curriculum/stages.js';
 import { landName, termFor } from '../../ui/terms.js';
-import { cornerFrame } from './gate.js';
+import { redirectOld } from './gate.js';
+import { printOnly } from './print.js';
 
 export const CREST_NAMES = Object.freeze({
   closed: 'shut door', open: 'open door', vce: 'sleeping owl', team: 'two oars', r: 'mountain goat', le: 'fish tail',
@@ -34,9 +35,7 @@ export const PRINT_CSS = `
 .pp-sticker span { font-size: 15px; }
 .pp-note { font-size: 15px; }
 @media print {
-  body * { visibility: hidden !important; }
-  .pp-sheet[data-print], .pp-sheet[data-print] * { visibility: visible !important; }
-  .pp-sheet[data-print] { position: absolute; left: 0; top: 0; width: 100%; max-width: none; margin: 0; border-color: #000; }
+  .pp-sheet[data-print-now] { width: 100%; max-width: none; margin: 0; border-color: #000; }
   @page { margin: 12mm; }
 }
 `;
@@ -78,42 +77,25 @@ export function crestSheet(terms) {
     h('div', { class: 'pp-stickers' }, stickers));
 }
 
-export function mount(el, ctx, params = {}) {
-  const body = cornerFrame(el, ctx, params, 'printables');
-  if (!body) return () => {};
+export function wordBookPages(ctx, deps, message) {
   const terms = ctx.settings?.terms;
   const sheets = { cover: coverSheet(), map: mapSheet(terms), crests: crestSheet(terms) };
-  const message = h('p', { class: 'gu-message', role: 'status', 'aria-live': 'polite' });
-
-  const clear = () => { for (const sheet of Object.values(sheets)) sheet.removeAttribute('data-print'); };
   const print = (id) => {
-    clear();
-    sheets[id].setAttribute('data-print', '');
-    if (typeof globalThis.print !== 'function') {
-      clear();
-      message.textContent = "This browser can't open the print window from here. Use the browser's own print command.";
-      return;
-    }
-    globalThis.addEventListener?.('afterprint', clear, { once: true });
+    message.textContent = '';
     try {
-      globalThis.print();
+      printOnly(sheets[id], 'sheet', deps.print);
     } catch (err) {
       console.error('The print window could not open', err);
       message.textContent = "The print window couldn't open. Use the browser's own print command.";
-      clear();
-      return;
     }
-    if (typeof globalThis.addEventListener !== 'function') clear();
-    message.textContent = `Printing: ${SHEETS.find(([sheet]) => sheet === id)?.[1]}.`;
   };
-
-  body.append(
+  return [
     h('style', {}, PRINT_CSS),
-    h('p', {}, 'Pages for the paper Word Book. Print one at a time with your browser. The names follow the names you chose in Settings.'),
     h('div', { class: 'gu-row gu-wrap' }, SHEETS.map(([id, label]) => h('button', {
-      type: 'button', class: 'gu-button', 'data-print-sheet': id, onClick: () => print(id),
+      type: 'button', class: 'gu-link', 'data-action': 'print', 'data-print-sheet': id, onClick: () => print(id),
     }, `Print: ${label}`))),
-    message,
-    ...Object.values(sheets));
-  return () => { globalThis.removeEventListener?.('afterprint', clear); };
+    h('details', { class: 'gu-fold' }, h('summary', {}, 'See the pages'), ...Object.values(sheets)),
+  ];
 }
+
+export const mount = (el, ctx, params = {}) => redirectOld('printables', ctx, params);

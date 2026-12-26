@@ -36,6 +36,10 @@ export function divideSecure(states, land, content) {
 export function bridgeAllowance(_profile, settings, states, land, content, minutes = 20) {
   const m = Number.isFinite(minutes) && minutes > 0 ? minutes : 20;
   const override = settings?.doseOverride;
+  if (typeof override === 'number' && override > 0) {
+    const words = Math.min(DOSE.fullWords, Math.max(DOSE.taperWords, roundHalfUp(override)));
+    return { words, softMs: Math.round(BRIDGE_MINUTES_AT_20 * 60000 * words / DOSE.fullWords) };
+  }
   const light = override === 'light' || (override !== 'full' && divideSecure(states, land, content));
   const fullMs = BRIDGE_MINUTES_AT_20 * 60000 * m / 20;
   if (light) return { words: DOSE.taperWords, softMs: Math.round(fullMs * DOSE.taperWords / DOSE.fullWords) };

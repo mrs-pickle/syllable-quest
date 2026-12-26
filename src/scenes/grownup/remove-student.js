@@ -1,21 +1,28 @@
 import { h } from '../../core/dom.js';
+import { fileMessage } from '../../core/file-out.js';
 import { createArrivalGuard, createLock } from '../../core/lock.js';
-import { removeStudent } from '../../profile/students.js';
-import { switchStudent } from '../../profile/switch-student.js';
-import { saveBackupFile } from './backup.js';
-import { cornerFrame } from './gate.js';
+import { deviceWords } from '../../core/wording.js';
+import { MAX_STUDENTS, removeStudent } from '../../profile/students.js';
+import { saveOrHold, switchStudent } from '../../profile/switch-student.js';
+import { askGrownUp, redirectOld } from './gate.js';
 
 export const removeWarning = (name) => `This erases ${name}'s progress, the settings made for this student and the recordings of this student's names from this device. It cannot be undone. Save a backup file first: it holds this student's progress too.`;
 
-export function removeStudentSection(ctx, { backup }) {
+export function nextAfter(list, id) {
+  const at = list.findIndex((s) => s.id === id);
+  if (at < 0) return list[0];
+  return list[at + 1] ?? list[at - 1];
+}
+
+export function removeStudentSection(ctx, { backup, onRemoved }) {
   const lock = createLock();
   let arrival = createArrivalGuard();
   const message = h('p', { class: 'gu-message', role: 'status', 'aria-live': 'polite' });
-  const choices = h('div', { class: 'gu-row' });
+  const choices = h('div', { class: 'gu-row gu-wrap gu-remove-choices' });
   const box = h('div', { class: 'gu-confirm gu-remove-student', hidden: true });
   const section = h('section', { class: 'gu-setting', 'data-setting': 'remove-student' },
     h('h2', { class: 'gu-setting-label' }, 'Remove a student'),
-    h('p', { class: 'gu-help' }, 'Two students is the most on one device. To make room for a new one, remove a student here. Nothing is removed until you say yes twice.'),
+    h('p', { class: 'gu-help' }, `Up to ${MAX_STUDENTS} students fit on one device. Remove a student who no longer plays here, or to make room for a new one. Nothing is removed until you say yes twice.`),
     choices, box, message);
 
   const open = (focus, ...nodes) => {
@@ -29,12 +36,12 @@ export function removeStudentSection(ctx, { backup }) {
   const close = () => { box.hidden = true; choices.hidden = false; };
 
   const warn = (id, name) => {
-    const keep = h('button', { type: 'button', class: 'gu-button', onClick: close }, `Keep ${name}`);
+    const keep = h('button', { type: 'button', class: 'gu-button', 'data-back': 'close', onClick: close }, `Keep ${name}`);
     open(keep,
       h('p', {}, h('strong', {}, removeWarning(name))),
       h('div', { class: 'gu-row' },
         h('button', { type: 'button', class: 'gu-button gu-primary', onClick: () => {
-          lock.run(async () => { message.textContent = `Backup file made: ${await backup(id)}. Your browser puts it in your Downloads.`; })
+          lock.run(async () => { const { file, how } = await backup(id); message.textContent = fileMessage('Backup file', file, how); })
             .catch((err) => { console.error('The backup could not be made', err); message.textContent = "The backup couldn't be made."; });
         } }, `Save ${name}'s backup file first`),
         keep),
@@ -43,7 +50,7 @@ export function removeStudentSection(ctx, { backup }) {
   };
 
   const ask = (id, name) => {
-    const keep = h('button', { type: 'button', class: 'gu-button', onClick: close }, `Keep ${name}`);
+    const keep = h('button', { type: 'button', class: 'gu-button', 'data-back': 'close', onClick: close }, `Keep ${name}`);
     open(keep,
       h('p', {}, h('strong', {}, `Are you sure? ${name} will be gone from this device.`)),
       h('div', { class: 'gu-row' }, keep),
@@ -53,38 +60,52 @@ export function removeStudentSection(ctx, { backup }) {
         } }, `Yes, remove ${name}`)));
   };
 
+  const nameNow = (id) => {
+    const list = ctx.store.students();
+    const i = list.findIndex(( s) => s.id === id);
+    if (i < 0) return null;
+    const label = list[i].label;
+    return typeof label === 'string' && label.trim() !== '' ? label.trim() : `Student ${i + 1}`;
+  };
+
   const remove = (id, name) => lock.run(async () => {
-    box.hidden = true;
-    const other = ctx.store.students().find(( s) => s.id !== id);
-    if (!other) return;
-    if (ctx.store.student === id) await switchStudent(ctx, () => ctx.store.use(other.id));
+    if (nameNow(id) !== name) { drawChoices(); message.textContent = 'The students on this device have changed, so nothing was removed. Choose again.'; return; }
+    if (!(await askGrownUp(ctx, { lead: `Remove ${name} from this device?` }))) { message.textContent = 'Nothing was removed.'; return; }
+    if (nameNow(id) !== name) { drawChoices(); message.textContent = 'The students on this device have changed, so nothing was removed. Choose again.'; return; }
+    close();
+    const other = nextAfter(ctx.store.students(), id);
+    if (!other || other.id === id) return;
+    if (ctx.store.student === id) {
+      if (typeof ctx.useStudent === 'function') await ctx.useStudent(other.id);
+      else {
+        await switchStudent(ctx, () => ctx.store.use(other.id));
+        if (typeof ctx.save === 'function') await saveOrHold(ctx);
+      }
+    }
     await removeStudent(ctx.store.base, id);
     await ctx.store.reload();
-    choices.replaceChildren();
-    message.textContent = `${name} was removed from this device. New Student is on the start menu again.`;
+    drawChoices();
+    onRemoved?.();
+    message.textContent = `${name} was removed from this device.`;
   }).catch((err) => {
     console.error('The student could not be removed', err);
-    message.textContent = "Removing didn't work in this browser window.";
+    drawChoices();
+    onRemoved?.();
+    message.textContent = deviceWords(ctx.flavour)("Removing didn't work in this browser window.");
   });
 
-  Promise.all(ctx.store.students().map(async ( { id, label }, i) => {
-    const name = typeof label === 'string' && label.trim() !== '' ? label.trim() : `Student ${i + 1}`;
-    return h('button', { type: 'button', class: 'gu-button', 'data-student': id, onClick: () => { if (!lock.locked()) warn(id, name); } }, `Remove ${name}…`);
-  })).then((buttons) => { choices.replaceChildren(...buttons); })
-    .catch((err) => console.error('The students could not be read', err));
-  return section;
+  function drawChoices() {
+    close();
+    const list = ctx.store.students();
+    choices.replaceChildren(...(list.length < 2 ? [] : list.map(( { id, label }, i) => {
+      const name = typeof label === 'string' && label.trim() !== '' ? label.trim() : `Student ${i + 1}`;
+      return h('button', { type: 'button', class: 'gu-button', 'data-student': id, onClick: () => { if (!lock.locked()) warn(id, name); } }, `Remove ${name}…`);
+    })));
+  }
+  drawChoices();
+  return Object.assign(section, { redraw: () => { if (!lock.locked()) drawChoices(); } });
 }
 
 export function mount(el, ctx, params = {}) {
-  const body = cornerFrame(el, ctx, params, 'remove-student');
-  if (!body) return () => {};
-  const urls = [];
-  const students = typeof ctx.store?.students === 'function' ? ctx.store.students() : [];
-  if (!ctx.store?.base || students.length < 2) {
-    body.append(h('p', { class: 'gu-empty', 'data-setting': 'remove-student' },
-      'There is only one student on this device, and the last student is never removed. To begin again, use Start over in Settings.'));
-    return () => {};
-  }
-  body.append(removeStudentSection(ctx, { backup: async () => saveBackupFile(el, ctx, urls) }));
-  return () => { for (const url of urls) URL.revokeObjectURL(url); };
+  return redirectOld('remove-student', ctx, params);
 }

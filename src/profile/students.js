@@ -3,10 +3,15 @@ import { REV_KEY } from '../core/one-window.js';
 
 
 
-export const MAX_STUDENTS = 2;
+export const MAX_STUDENTS = 30;
 export const STUDENTS_KEY = 'students';
 export const CURRENT_KEY = 'current';
 export const BACKUP_KEY_PREFIX = 'backup:';
+export const SAFETY_COPY_KEY = `${BACKUP_KEY_PREFIX}before-restore`;
+export const PRE_STUDENTS_KEY = `${BACKUP_KEY_PREFIX}pre-students`;
+const PRE_STUDENTS_OF_KEY = `${PRE_STUDENTS_KEY}-of`;
+export const UID_KEY = 'uid';
+const UID = /^[A-Za-z0-9-]{8,64}$/;
 export const DEVICE_SETTINGS = Object.freeze( (['pin', 'tipsSeen', 'muted']));
 const SETTINGS_KEY = 'settings';
 const STUDENT_ID = /^s[1-9][0-9]{0,3}$/;
@@ -15,6 +20,11 @@ const MAX_LABEL = 40;
 const isRecord = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 
 export const isStudentId = (id) => typeof id === 'string' && STUDENT_ID.test(id);
+
+export const isUid = (uid) => typeof uid === 'string' && UID.test(uid);
+
+export const newUid = () => globalThis.crypto?.randomUUID?.()
+  ?? `${Date.now().toString(36)}-${Array.from({ length: 4 }, () => Math.random().toString(36).slice(2, 10).padEnd(8, '0')).join('')}`;
 
 export const studentPrefix = (id) => `s:${id}:`;
 
@@ -77,19 +87,22 @@ export function createStudentStore(base, { students = [], current = null, day = 
     let joined = null;
     if (profile && !registered()) {
       joined = [...list, { id, created: day() ?? null }];
-      out.push([STUDENTS_KEY, joined]);
+      out.push([STUDENTS_KEY, joined], [key(UID_KEY), newUid()]);
     }
     if ((joined || registered()) && savedCurrent !== id) out.push([CURRENT_KEY, id]);
     return { out, joined };
   };
 
-  const setMany = (entries) => {
+  const setMany = (entries, options) => {
     const { out, joined } = mapped(entries);
     const writing = id;
-    const written = base.setMany(out);
+    const written = base.setMany(out, options);
     return written.then(() => {
       if (joined) list = normalizeStudents(joined);
       if (out.some(([k]) => k === CURRENT_KEY)) savedCurrent = writing;
+    }, async (err) => {
+      if (joined && options?.lasting) list = normalizeStudents(await base.get(STUDENTS_KEY).catch(() => list));
+      throw err;
     });
   };
 
@@ -120,6 +133,8 @@ export function createStudentStore(base, { students = [], current = null, day = 
     set: (k, v) => setMany([[k, v]]),
     setMany,
     del: (k) => setMany([[k, undefined]]),
+    unsaved: () => base.unsaved?.() ?? 0,
+    dropUnsaved: () => base.dropUnsaved?.(),
     async keys() {
       const prefix = studentPrefix(id);
       const all = await base.keys();
@@ -137,19 +152,77 @@ export function createStudentStore(base, { students = [], current = null, day = 
   };
 }
 
+export async function ensureUids(base) {
+  const entries = [];
+  for (const { id } of normalizeStudents(await base.get(STUDENTS_KEY))) {
+    let uid = await base.get(studentPrefix(id) + UID_KEY);
+    if (!isUid(uid)) entries.push([studentPrefix(id) + UID_KEY, uid = newUid()]);
+    if (id === 's1' && (await base.get(PRE_STUDENTS_KEY)) !== undefined && (await base.get(PRE_STUDENTS_OF_KEY)) === undefined
+      && (await base.get(SAFETY_COPY_KEY)) === undefined) entries.push([PRE_STUDENTS_OF_KEY, uid]);
+  }
+  if (entries.length > 0) await base.setMany(entries);
+}
+
+export async function sameChild(base, id) {
+  const uid = await base.get(studentPrefix(id) + UID_KEY);
+  return (student) => isUid(uid) && isRecord(student) && student.uid === uid;
+}
+
+export async function preStudentsWithout(base, id) {
+  if ((await base.get(PRE_STUDENTS_KEY)) === undefined) return [];
+  const of = await base.get(PRE_STUDENTS_OF_KEY);
+  const hers = of === undefined ? id === 's1' && (await base.get(SAFETY_COPY_KEY)) === undefined
+    : of === (await base.get(studentPrefix(id) + UID_KEY));
+  return hers ? [[PRE_STUDENTS_KEY, undefined], [PRE_STUDENTS_OF_KEY, undefined]] : [];
+}
+
+export async function safetyCopyWithout(base, id, clip) {
+  const value = await base.get(SAFETY_COPY_KEY);
+  if (value === undefined) return [];
+  let data;
+  try {
+    data = JSON.parse(isRecord(value) && typeof value.text === 'string' ? value.text : '');
+  } catch {
+    return [[SAFETY_COPY_KEY, undefined]];
+  }
+  if (!isRecord(data) || !Array.isArray(data.students)) return [[SAFETY_COPY_KEY, undefined]];
+  const students = (data.students);
+  const hers = await sameChild(base, id);
+  if (clip === undefined) {
+    const left = students.filter((s) => !hers(s));
+    if (left.length === students.length) return [];
+    if (left.length === 0) return [[SAFETY_COPY_KEY, undefined]];
+    return [[SAFETY_COPY_KEY, { ...value, text: JSON.stringify({ ...data, students: left }) }]];
+  }
+  let changed = false;
+  const next = students.map((s) => {
+    if (!(hers(s) && isRecord(s.recordings) && Object.hasOwn(s.recordings, clip))) return s;
+    changed = true;
+    const { [clip]: gone, ...recordings } = s.recordings;
+    void gone;
+    return { ...s, recordings };
+  });
+  return changed ? [[SAFETY_COPY_KEY, { ...value, text: JSON.stringify({ ...data, students: next }) }]] : [];
+}
+
 export async function removeStudent(base, id) {
   const list = normalizeStudents(await base.get(STUDENTS_KEY));
   if (!list.some((s) => s.id === id)) throw new RangeError(`No student ${id} on this device`);
   const left = list.filter((s) => s.id !== id);
   if (left.length === 0) throw new RangeError('The last student on a device is never removed');
   const prefix = studentPrefix(id);
+  for (const blobId of await base.blobIds()) if (blobId.startsWith(prefix)) await base.delBlob(blobId);
   const entries = (await base.keys()).filter((k) => k.startsWith(prefix)).map((k) => [k, undefined]);
   const current = await base.get(CURRENT_KEY);
   const next = left.some((s) => s.id === current) ? (current) : left[0].id;
-  entries.push([STUDENTS_KEY, left], [CURRENT_KEY, next]);
+  entries.push([STUDENTS_KEY, left], [CURRENT_KEY, next], ...(await safetyCopyWithout(base, id)), ...(await preStudentsWithout(base, id)));
   await base.setMany(entries);
-  for (const blobId of await base.blobIds()) if (blobId.startsWith(prefix)) await base.delBlob(blobId);
   return next;
+}
+
+export async function clearLeftovers(base, id) {
+  const prefix = studentPrefix(id);
+  for (const blobId of await base.blobIds()) if (blobId.startsWith(prefix)) await base.delBlob(blobId);
 }
 
 export async function openStudentStore(base, options = {}) {

@@ -27,6 +27,11 @@
 }
 .start-panel h1 { margin: 0 0 12px; font-size: 40px; line-height: 1.25; }
 .start-panel p { margin: 0 0 12px; font-size: 28px; line-height: 1.5; }
+.start-sure .start-actions { flex-direction: column; align-items: center; gap: 20px; }
+.start-sure .big-button { width: 620px; white-space: nowrap; }
+.start-sure .big-button.is-primary { background: var(--glow); }
+.start-sure .big-button.is-outline { background: transparent; box-shadow: none; }
+.start-sure .big-button.is-outline:active { transform: none; background: var(--paper); }
 
 .terms-options { display: flex; gap: 28px; margin-top: 20px; }
 .terms-choice {
@@ -150,15 +155,18 @@
 .book-actions { position: absolute; left: 330px; right: 40px; bottom: 30px; display: flex; align-items: center; justify-content: flex-end; gap: 24px; }
 
 .book-reader {
-  position: absolute; left: 130px; right: 130px; top: 100px; bottom: 30px; padding: 26px 44px 28px;
+  display: flex; flex-direction: column;
+  position: absolute; left: 130px; right: 130px; top: 100px; bottom: 30px; padding: 26px 44px 24px;
   border: 5px solid var(--ink); border-radius: 32px; background: var(--paper); box-shadow: 0 10px 0 var(--shadow); overflow: hidden;
 }
 .book-reader-title { margin: 0 0 14px; font-size: 44px; line-height: 1.2; }
 .book-line { margin: 0 0 8px; }
-.book-reader .book-actions { left: 44px; right: 44px; bottom: 24px; }
+.book-reader .passage-text { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+.book-reader .book-actions { position: static; flex: none; margin-top: auto; padding-top: 14px; }
 .book-score { min-height: 56px; padding: 4px 18px; border: 4px solid var(--ink); border-radius: 16px; background: #fff; font-size: 22px; font-weight: 700; }
 .book-result { margin: 0; font-size: 30px; line-height: 1.5; }
-.book-reader.scorer { overflow-y: auto; }
+.book-reader.scorer .miss-counter { flex: 1 1 auto; min-height: 0; max-width: none; }
+.book-reader.scorer .miss-passage { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
 
 .start-title { font-size: 60px; line-height: 1.15; }
 .start-subtitle { display: block; font-size: 36px; font-weight: 400; line-height: 1.2; }

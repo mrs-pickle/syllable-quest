@@ -23,6 +23,10 @@ export const SCENES = Object.freeze({
   'grownup/about': () => import('./grownup/about.js'),
   'grownup/printables': () => import('./grownup/printables.js'),
   'grownup/tips': () => import('./grownup/tips.js'),
+  'grownup/stage': () => import('./grownup/stage.js'),
+  'grownup/plan': () => import('./grownup/plan.js'),
+  'grownup/skill': () => import('./grownup/skill.js'),
+  'grownup/more': () => import('./grownup/more.js'),
 });
 
 export function loadScene(name) {

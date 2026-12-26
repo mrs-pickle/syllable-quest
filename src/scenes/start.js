@@ -2,6 +2,8 @@ import { h } from '../core/dom.js';
 import { createArrivalGuard, createLock } from '../core/lock.js';
 import { COATS, COAT_KEY, DEFAULT_COAT, coatOf, isCoat, normalizeCoat, readCoat } from '../profile/coat.js';
 import { MAX_STUDENTS, studentPrefix } from '../profile/students.js';
+import { saveOrHold } from '../profile/switch-student.js';
+import { onBack } from '../ui/back.js';
 import { TERMS } from '../ui/terms.js';
 import { artImage, artUrl, bigButton } from '../ui/components.js';
 
@@ -38,12 +40,18 @@ export const START_VOICE = Object.freeze({
   coat: 'v.hub.coat',
 });
 
+export const BIG_STUDENTS_UP_TO = 3;
+
+export const FULL_NOTE = `This device has ${MAX_STUDENTS} students, the most it can hold. To add a new student, open Grown-ups, then More, then Backup, and remove a student who no longer plays here.`;
+
+export const TROUBLE_NOTE = "Grown-up: the saved progress couldn't be opened just now, so nothing was changed. Try again, or close the game and open it again.";
+
 export const SAY_AT_MOST_MS = 2500;
 
 const COAT_LABELS = Object.freeze({ black: 'Black', calico: 'Calico', gray: 'Gray', orange: 'Orange' });
 
 export const startChoices = (students) => ({
-  newStudent: students < MAX_STUDENTS, glow: students === 0, continue: students > 0, check: students > 0,
+  newStudent: true, full: students >= MAX_STUDENTS, glow: students === 0, continue: students > 0, check: students > 0,
 });
 
 export const CHECK_GATE = Object.freeze({ next: 'placement' });
@@ -62,7 +70,7 @@ export function mount(el, ctx) {
       cold = false;
       ctx.audio.unlock?.();
     }
-    lock.run(async () => { await say(line); if (alive) await then(); }).catch((err) => console.warn('The start menu could not go on', err));
+    lock.run(async () => { await say(line); if (alive) await then(); }).catch(trouble);
   };
 
   const say = async (line) => {
@@ -77,11 +85,20 @@ export function mount(el, ctx) {
   };
 
   const screen = h('div', { class: 'start' });
+  let offBack = () => {};
   const show = (...kids) => {
+    offBack();
     arrival = createArrivalGuard();
     screen.replaceChildren(h('img', { class: 'scene-bg', src: artUrl('bg/map'), alt: '' }), ...kids);
   };
+  const backTo = (step) => { if (alive) offBack = onBack(() => { if (!lock.locked()) step(); }); };
   const toMap = () => ctx.router.go('map');
+  const trouble = (err) => {
+    console.warn('The student could not be opened', err);
+    if (!alive) return;
+    menu();
+    screen.append(h('p', { class: 'start-trouble grown-note', role: 'alert' }, TROUBLE_NOTE));
+  };
 
 
   const menuCoat = () => (students.length > 0 && isCoat(ctx.coat) ? ctx.coat : DEFAULT_COAT);
@@ -89,6 +106,7 @@ export function mount(el, ctx) {
   function menu() {
     const column = h('div', { class: 'start-menu' },
       choices.newStudent ? h('div', { class: ['start-new', choices.glow && 'glow'] }, bigButton({ label: 'New Student', onClick: press(async () => {
+        if (choices.full) { fullNote(); return; }
         if ((typeof ctx.store?.registered === 'function' && ctx.store.registered()) || students.length > 0) await ctx.newStudent();
         coatScreen();
       }, START_VOICE.newStudent) })) : null,
@@ -110,6 +128,14 @@ export function mount(el, ctx) {
       column);
   }
 
+  function fullNote() {
+    show(
+      h('h1', { class: 'start-title' }, "Meadowlark's World", h('span', { class: 'start-subtitle' }, 'Syllable Quest')),
+      h('div', { class: 'start-full', role: 'status' },
+        h('p', {}, FULL_NOTE),
+        h('button', { type: 'button', class: 'start-back', 'data-back': 'up', onClick: () => { if (!lock.locked()) menu(); } }, 'Back')));
+  }
+
   async function play(id) {
     await ctx.useStudent(id);
     if (ctx.settings?.termsAsked !== true) termsScreen({ firstRun: false });
@@ -126,15 +152,15 @@ export function mount(el, ctx) {
     if (!alive) return;
     show(
       h('h1', { class: 'start-title' }, "Meadowlark's World", h('span', { class: 'start-subtitle' }, 'Syllable Quest')),
-      h('div', { class: 'start-picker', role: 'group', 'aria-label': 'Who is playing?' },
-        students.map((s, i) => h('button', { type: 'button', class: 'start-student', 'data-student': s.id,
+      h('div', { class: ['start-picker', students.length > BIG_STUDENTS_UP_TO && 'many'], role: 'group', 'aria-label': 'Who is playing?' },
+        h('div', { class: 'start-picker-grid' }, students.map((s, i) => h('button', { type: 'button', class: 'start-student', 'data-student': s.id,
           onClick: ( event) => {
             if (lock.locked() || !arrival.allows(event)) return;
-            lock.run(() => then(s.id)).catch((err) => console.warn('The student could not be opened', err));
+            lock.run(() => then(s.id)).catch(trouble);
           } },
         h('span', { class: 'start-student-art' }, artImage(apprenticeArt(coats[i]))),
-        h('span', { class: 'start-student-name' }, s.label ?? `Student ${i + 1}`))),
-        h('button', { type: 'button', class: 'start-back', onClick: () => { if (!lock.locked()) menu(); } }, 'Back')));
+        h('span', { class: 'start-student-name' }, s.label ?? `Student ${i + 1}`)))),
+        h('button', { type: 'button', class: 'start-back', 'data-back': 'up', onClick: () => { if (!lock.locked()) menu(); } }, 'Back')));
     void say(START_VOICE.who);
   }
 
@@ -159,6 +185,7 @@ export function mount(el, ctx) {
         if (lock.locked() || !arrival.allows(event)) return;
         termsScreen({ firstRun: true });
       } })));
+    backTo(menu);
     void say(START_VOICE.coat);
   }
 
@@ -168,7 +195,7 @@ export function mount(el, ctx) {
       lock.run(async () => {
         ctx.settings = { ...ctx.settings, terms, termsAsked: true };
         if (firstRun) await saveNew();
-        else await ctx.save();
+        else await saveOrHold(ctx);
         if (!alive) return;
         if (firstRun) placementScreen();
         else await toMap();
@@ -182,31 +209,51 @@ export function mount(el, ctx) {
         h('h1', {}, 'Grown-up: how should we name the six kinds of syllable?'),
         h('p', {}, 'The game and its screens will use these names. You can change this later in Settings.'),
         h('div', { class: 'terms-options' }, option('story', 'Story names'), option('classroom', 'Classroom names'))));
+    backTo(firstRun ? coatScreen : menu);
   }
 
   async function saveNew() {
     if (typeof ctx.store?.registered === 'function' && !ctx.store.registered()) ctx.profile = { ...ctx.profile, createdDay: ctx.day };
-    await ctx.save([[COAT_KEY, draft.coat]]);
+    await saveOrHold(ctx, [[COAT_KEY, draft.coat]]);
     ctx.coat = draft.coat;
   }
+
+  const toCheck = (event) => {
+    if (lock.locked() || !arrival.allows(event)) return;
+    lock.run(() => ctx.router.go('placement', { from: 'start' })).catch((err) => console.warn('The placement check could not open', err));
+  };
 
   function placementScreen() {
     show(
       h('div', { class: 'start-panel grown-note' },
         h('h1', {}, 'Grown-up: where should your reader start?'),
-        h('p', {}, 'The placement check takes about 8 minutes. You score it on the screen, and your reader is not told how each answer went. Or start at the beginning of Closed Canyon.'),
+        h('p', {}, 'The Reading check takes about 8 minutes. You score it on the screen, and your reader is not told how each answer went. Or start at the beginning of Closed Canyon.'),
         h('div', { class: 'start-actions' },
-          bigButton({ label: 'Check where to start', onClick: (event) => {
-            if (lock.locked() || !arrival.allows(event)) return;
-            lock.run(() => ctx.router.go('placement', { from: 'start' })).catch((err) => console.warn('The placement check could not open', err));
-          } }),
+          bigButton({ label: 'Check where to start', onClick: toCheck }),
           bigButton({ label: 'Start at the beginning', onClick: (event) => {
             if (lock.locked() || !arrival.allows(event)) return;
-            lock.run(toMap).catch((err) => console.warn('The map could not open', err));
+            sureScreen();
           } }))));
+    backTo(() => lock.run(() => ctx.router.go('start')).catch((err) => console.warn('The start menu could not open', err)));
+  }
+
+  function sureScreen() {
+    const check = bigButton({ label: 'Do the Reading check', onClick: toCheck });
+    check.classList.add('is-primary');
+    const begin = bigButton({ label: 'Start at the beginning', onClick: (event) => {
+      if (lock.locked() || !arrival.allows(event)) return;
+      lock.run(toMap).catch((err) => console.warn('The map could not open', err));
+    } });
+    begin.classList.add('is-outline');
+    show(
+      h('div', { class: 'start-panel grown-note start-sure' },
+        h('h1', {}, 'Are you sure?'),
+        h('p', {}, 'Readers start in different places. The Reading check takes about 8 minutes and finds the right stage.'),
+        h('div', { class: 'start-actions' }, check, begin)));
+    backTo(placementScreen);
   }
 
   menu();
   el.append(screen);
-  return () => { alive = false; };
+  return () => { alive = false; offBack(); };
 }

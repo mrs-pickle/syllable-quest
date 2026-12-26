@@ -148,8 +148,9 @@ export async function run(el, ctx, round, hooks) {
 
     stopPass();
     view.show(card, heart);
-    view.prompt(['v.trickster.read']).catch(() => {});
-    if (ctx?.settings?.copilot === false) {
+    const solo = ctx?.settings?.copilot === false;
+    view.prompt(['v.trickster.read'], solo ? { play: once('v.trickster.read') } : {}).catch(() => {});
+    if (solo) {
       const step = showNext(view, []);
       await step.pressed;
       return { correct: true, helped: false, selfChecked: true };

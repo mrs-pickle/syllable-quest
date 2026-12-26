@@ -18,6 +18,7 @@ export function createOneWindow({
   let known = 0;
   let outranked = false;
   let leavingFor = null;
+  let holding = 0;
   const waiting = new Set();
   let queue = Promise.resolve();
 
@@ -28,8 +29,8 @@ export function createOneWindow({
     known = Math.max(known, stored);
     return stored;
   };
-  const writeRev = async (next, kv) => {
-    await store.setMany([[REV_KEY, next], ...kv]);
+  const writeRev = async (next, kv, lasting = false) => {
+    await store.setMany([[REV_KEY, next], ...kv], { lasting });
     rev = next;
     known = Math.max(known, next);
     post({ type: 'saved', rev: next });
@@ -42,6 +43,7 @@ export function createOneWindow({
   const stop = (reason) => {
     if (state === 'stopped') return;
     state = 'stopped';
+    store.dropUnsaved?.();
     onStop(reason);
   };
 
@@ -53,7 +55,7 @@ export function createOneWindow({
     } catch { }
   });
 
-  const save = (extra = []) => inTurn(async () => {
+  const save = (extra = [], { lasting = true } = {}) => inTurn(async () => {
     if (state !== 'playing') return false;
     const before = rev;
     const stored = await storedRev();
@@ -61,16 +63,16 @@ export function createOneWindow({
       stop('stale');
       return false;
     }
-    await writeRev(Math.max(stored, rev) + 1, [...entries(), ...extra]);
+    await writeRev(Math.max(stored, rev) + 1, [...entries(), ...extra], lasting);
     return true;
   });
 
   const flush = () => {
-    if (state !== 'playing' || known !== rev) return Promise.resolve(false);
+    if (state !== 'playing' || known !== rev || holding > 0) return Promise.resolve(false);
     const next = rev + 1;
     rev = next;
     known = next;
-    const written = store.setMany([[REV_KEY, next], ...entries()]);
+    const written = store.setMany([[REV_KEY, next], ...entries()], { lasting: true });
     post({ type: 'saved', rev: next });
     return written.then(() => true, (err) => {
       if (rev === next) rev = known = next - 1;
@@ -78,14 +80,21 @@ export function createOneWindow({
     });
   };
 
-  const hide = () => (state === 'playing' && known === rev ? flush() : save());
+  const hide = () => (state === 'playing' && known === rev && holding === 0 ? flush() : save());
 
   const check = () => inTurn(async () => {
     if (state !== 'playing') return false;
-    if ((await storedRev()) === rev) return true;
+    const before = rev;
+    const stored = await storedRev();
+    if (stored === before || stored === rev) return true;
     stop('stale');
     return false;
   });
+
+  const hold = (task) => {
+    holding += 1;
+    return inTurn(task).finally(() => { holding -= 1; });
+  };
 
   const standDown = async (to) => {
     post({ type: 'ack', to });
@@ -167,6 +176,7 @@ export function createOneWindow({
     flush,
     hide,
     check,
+    hold,
     playing: () => state === 'playing',
   };
 }

@@ -1,11 +1,10 @@
 import { h } from '../core/dom.js';
 import { createArrivalGuard, createLock } from '../core/lock.js';
-import { passageSentenceId } from '../core/voice-ids.js';
 import { withPassageResult } from '../profile/profile.js';
 import { landName } from '../ui/terms.js';
 import { artImage, artUrl, bigButton, scrollCue } from '../ui/components.js';
 import { MAP_LANDS, crestArt, currentLand, landRecord } from './map.js';
-import { missCounter, passageLines } from './miss-counter.js';
+import { missCounter, passageClips, passageLines } from './miss-counter.js';
 import { sayLine } from './start.js';
 
 export const REREAD = 'reread:';
@@ -95,7 +94,7 @@ export function mount(el, ctx, params = {}) {
   function read(page) {
     const passage = page.passage;
     const lines = passage ? passageLines(passage.text) : [];
-    const ids = passage ? lines.map((_, k) => passageSentenceId(passage.id, k + 1)) : [];
+    const ids = passage ? passageClips( (passage)).flat() : [];
     const shown = showing + 1;
     const hear = async () => {
       const mine = ++heard;
@@ -108,7 +107,7 @@ export function mount(el, ctx, params = {}) {
       h('div', { class: 'book-reader' },
         h('h1', { class: 'book-reader-title' }, passage?.title ?? `Page ${page.n}`),
         passage
-          ? h('div', { class: 'reading passage-text' }, lines.map((line) => h('p', { class: 'book-line' }, line)))
+          ? scrollCue(h('div', { class: 'reading passage-text' }, lines.map((line) => h('p', { class: 'book-line' }, line))))
           : h('p', { class: 'book-empty' }, 'This page cannot be shown yet.'),
         h('div', { class: 'book-actions' },
           passage ? bigButton({ label: 'Hear it', onClick: (event) => { if (arrival.allows(event)) void hear(); } }) : null,

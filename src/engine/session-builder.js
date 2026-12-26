@@ -29,6 +29,7 @@ const MINUTES = Object.freeze({
 });
 const FOCUS_MIN_AT_20 = 8;
 const FOCUS_MIN_FLOOR = 6;
+const GATE_MIN = 6;
 const FOCUS_WORDS = 2;
 export const STAGE_0_INTRO_SESSIONS = 2;
 const PREVIEW = 4;
@@ -147,14 +148,15 @@ function makeCtx(content, states, profile, settings, day, m, rng, ptr) {
     const unseen = []; const due = []; const tricky = []; const rest = [];
     for (const k of uniq(keys)) {
       const s = states.get(k);
-      if (!s || s.last == null) unseen.push(k);
+      if (!s || (s.last == null && s.due == null)) unseen.push(k);
       else if (isDue(s, day)) due.push(k);
       else if (weight(k) > 1) tricky.push(k);
       else rest.push(k);
     }
     due.sort(byDue(states));
+    const missed = ( k) => states.get(k)?.last == null;
     const u = rng.shuffle(unseen); const t = weightedOrder(tricky); const r = rng.shuffle(rest);
-    return unseenFirst ? [...u, ...due, ...t, ...r] : [...due, ...t, ...r, ...u];
+    return unseenFirst ? [...due.filter(missed), ...u, ...due.filter((k) => !missed(k)), ...t, ...r] : [...due, ...t, ...r, ...u];
   };
 
   return {
@@ -233,6 +235,9 @@ function soundcheckItems(c, stalled, sweep) {
   if (short > 0) { const add = Math.min(short, allOwnBlend.length - fBlend); fBlend += add; short -= add; }
   if (short > 0) { const add = Math.min(short, own.length - fSee); fSee += add; short -= add; }
   if (short > 0) { const add = Math.min(short, own.length - fHear); fHear += add; short -= add; }
+  let unscored = c.settings.copilot === false ? GATE_MIN - (fHear + fBlend) : 0;
+  if (unscored > 0) { const add = Math.min(unscored, allOwnBlend.length - fBlend); fBlend += add; unscored -= add; }
+  if (unscored > 0) fHear += Math.min(unscored, own.length - fHear);
 
   const ownSeeOrder = c.ranked(own.map((e) => seeKey(e.id)), { unseenFirst: true });
   const ownHearOrder = c.ranked(own.map((e) => hearKey(e.id)), { unseenFirst: true });
@@ -556,6 +561,8 @@ export function buildSession({ content, states, settings, profile, day, rng } = 
   const book = wordbookItems(c, stalled.includes('write'));
   const story = storypageItems(c, stalled.includes('story'));
 
+  const gateWords = Math.max(0, GATE_MIN - (story[0]?.data.preview.length ?? 0));
+
   const full = budgetMs(MINUTES.bridge, m);
   const bridgeMs = stage0 ? 0 : Math.min(full, dose.softMs);
   const freed = full - bridgeMs;
@@ -571,7 +578,7 @@ export function buildSession({ content, states, settings, profile, day, rng } = 
   const steps = [
     makeStep(c, 'soundcheck', sound, ms.soundcheck, { gate: 'drill' }),
     makeStep(c, 'discovery', disc.items, ms.discovery, { recap: disc.recap }),
-    ...(stage0 ? [] : [makeStep(c, 'bridge', bridge.items, bridgeMs, { gate: 'words', allowance: bridge.allowance })]),
+    ...(stage0 ? [] : [makeStep(c, 'bridge', bridge.items, bridgeMs, { gate: 'words', allowance: { ...bridge.allowance, gateWords } })]),
     ...(stage0 ? [makeStep(c, 'clansort', clan, budgetMs(MINUTES.clansort, m), { droppable: true }), brk(), makeStep(c, 'trickster', trick, budgetMs(MINUTES.trickster, m), { droppable: true }),
       makeStep(c, 'wordbook', book, ms.wordbook, { gate: 'write' }), brk()]
       : [brk(), makeStep(c, 'clansort', clan, budgetMs(MINUTES.clansort, m), { droppable: true }), makeStep(c, 'trickster', trick, budgetMs(MINUTES.trickster, m), { droppable: true }),

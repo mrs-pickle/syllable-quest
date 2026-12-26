@@ -1,5 +1,7 @@
 import { h } from '../core/dom.js';
 import { createLock } from '../core/lock.js';
+import { closeAdultGate } from '../ui/adult-gate.js';
+import { askGrownUp } from './grownup/gate.js';
 import { artImage, copilotBanner, lessonBar, passButton, setLessonBar, setUndo } from '../ui/components.js';
 import { landName } from '../ui/terms.js';
 import { STAGES } from '../curriculum/stages.js';
@@ -61,6 +63,8 @@ export function placementPercent(part, { a = 0, aTotal = 0, b = 0, bMax = MAX_PR
   return Math.min(99, Math.round((100 * thirds) / 3));
 }
 
+export const BACK_SCENES = Object.freeze(['grownup/stage', 'grownup/today', 'map']);
+
 export function mount(el, ctx, params = {}) {
   const retake = params.retake === true || params.retake === 'true' || params.retake === '1';
   const terms = ctx.settings?.terms;
@@ -78,10 +82,11 @@ export function mount(el, ctx, params = {}) {
   const bar = lessonBar({ className: 'placement-bar', label: 'How much of the check is done' });
   let peak = 0;
 
-  const backScene = () => (typeof params.back === 'string' && params.back !== '' ? params.back : retake ? 'grownup/today' : 'map');
+  const fromCorner = params.retake === true;
+  const backScene = () => (BACK_SCENES.includes( (params.back)) ? (params.back) : retake ? 'grownup/stage' : 'map');
   const go = (name) => {
     if (!alive) return Promise.resolve();
-    const p = name.startsWith('grownup/') ? { unlocked: true } : {};
+    const p = fromCorner && name.startsWith('grownup/') ? { unlocked: true } : {};
     return ctx.router.go(name, p).catch(( err) => console.error(`"${name}" could not open`, err));
   };
 
@@ -314,6 +319,7 @@ export function mount(el, ctx, params = {}) {
 
   async function use(f, chosen) {
     await lock.run(async () => {
+      if (retake && !(await askGrownUp(ctx, { lead: `Use this and move to ${stageWords(chosen, terms)}?` }))) return;
       const wrong = (st.c ?? []).filter((m) => !m).length;
       const out = applyPlacement(ctx.profile, ctx.settings, ctx.states, ctx.content, {
         chosen, suggested: f.suggested, day: ctx.day, items: itemRecord(), partC: { wrong },
@@ -367,6 +373,7 @@ export function mount(el, ctx, params = {}) {
   render();
   return () => {
     alive = false;
+    closeAdultGate();
     unregisterHome?.();
     replayOf(null);
   };

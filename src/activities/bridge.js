@@ -5,7 +5,7 @@ import { soundKind } from '../curriculum/phonemes.js';
 import { isDoubled } from '../curriculum/syllables.js';
 import { makeKey, parseKey } from '../engine/keys.js';
 import { pickProtege } from '../engine/protege.js';
-import { artImage, keysOnPage } from '../ui/components.js';
+import { artImage, createTapGuard, keysOnPage } from '../ui/components.js';
 import { coachText, termFor } from '../ui/terms.js';
 import { chooseOne, createActivityView, judgeAloud, offerPass, sayPick, secondClick, showNext, sparkle } from './kit.js';
 
@@ -86,15 +86,21 @@ export async function run(el, ctx, round, hooks) {
   const limit = ( a) => (Number.isFinite(a?.words) && a.words > 0 ? Math.min(a.words, items.length) : items.length);
   const planned = Math.max(1, limit(hooks.allowance?.()));
   let done = 0;
+  let counted = 0;
   const known = [];
   for (const item of items) {
     const a = hooks.allowance?.();
-    if (done > 0 && (done >= limit(a) || (Number.isFinite(a?.softMs) && a.softMs > 0 && clock() - began >= a.softMs))) break;
+    if (done > 0 && done >= limit(a)) break;
+    if (done > 0 && Number.isFinite(a?.softMs) && a.softMs > 0 && clock() - began >= a.softMs) {
+      if (counted >= (a.gateWords ?? 0)) break;
+      if (!item.focus) continue;
+    }
     const t0 = clock();
     const shown = await runWord({ view, ctx, round, hooks, known }, item);
     if (!shown) continue;
     hooks.addDivisionMs?.(Math.min(MAX_WORD_MS, Math.max(0, clock() - t0)));
     done++;
+    if (item.focus) counted++;
     hooks.progress?.(Math.min(1, done / planned));
   }
   hooks.progress?.(1);
@@ -134,6 +140,7 @@ async function apprenticeTries(view, ctx, picked) {
   for (let p = lo + 1; p < hi; p++) spots.push(p);
   const answer = right[gap];
   const S = { fixed: false, misses: 0, glow: false };
+  const tooSoon = createTapGuard();
   let onFixed = () => {};
   const fixedNow = new Promise((resolve) => { onFixed = () => resolve(undefined); });
 
@@ -161,7 +168,7 @@ async function apprenticeTries(view, ctx, picked) {
   }
 
   function onSlot(p, event, slotEl) {
-    if (S.fixed || secondClick(event)) return;
+    if (S.fixed || secondClick(event) || tooSoon(event)) return;
     if (p === answer) {
       S.fixed = true;
       onFixed();
@@ -242,6 +249,7 @@ async function runWord({ view, ctx, round, hooks, known }, item) {
     types: [],
     flipped: false,
   };
+  let tooSoon = createTapGuard();
   const waiters = new Set();
   const changed = () => { for (const w of [...waiters]) w(); };
   const until = ( pred) => (pred() ? Promise.resolve() : new Promise((resolve) => {
@@ -325,7 +333,7 @@ async function runWord({ view, ctx, round, hooks, known }, item) {
   view.show(h('div', { class: 'bridge' }, ui.instruction, ui.main, ui.note, ui.tools, ui.banners, ui.coach, ui.adult));
 
   function onTile(k, event, tileEl) {
-    if (S.phase !== 'vowels' || S.passed || secondClick(event)) return;
+    if (S.phase !== 'vowels' || S.passed || secondClick(event) || tooSoon(event)) return;
     if (hooks.monitor?.tap?.()) return;
     const t = targetAt(k);
     if (t) {
@@ -362,7 +370,7 @@ async function runWord({ view, ctx, round, hooks, known }, item) {
   }
 
   function onSlot(g, at, event, slotEl) {
-    if (S.phase !== 'split' || S.passed || S.placed.has(g) || secondClick(event)) return;
+    if (S.phase !== 'split' || S.passed || S.placed.has(g) || secondClick(event) || tooSoon(event)) return;
     if (hooks.monitor?.tap?.()) return;
     if (accepted[g].has(at)) {
       S.placed.set(g, at);
@@ -430,6 +438,7 @@ async function runWord({ view, ctx, round, hooks, known }, item) {
 
   if (dgaps.length > 0 && !S.passed) {
     S.phase = 'split';
+    tooSoon = createTapGuard();
     S.kb = -1;
     instruct('v.bridge.pick-split');
     const either = flexGap >= 0 && altAt !== null ? ` Either ${splitText(primary)} or ${splitText(flip ? flip.at : primary)} is right.` : '';
@@ -484,8 +493,9 @@ async function runWord({ view, ctx, round, hooks, known }, item) {
       drawTools();
     };
     const drawTools = () => {
+      const flipTooSoon = createTapGuard();
       const flipBtn = h('button', { type: 'button', class: 'bridge-flip', onClick: ( event) => {
-        if (secondClick(event)) return;
+        if (secondClick(event) || flipTooSoon(event)) return;
         if (hooks.monitor?.tap?.()) return;
         ui.tools.setAttribute('data-flipped', 'true');
         choose(S.chosen[flexGap] === altAt ? primary : flip.at);
@@ -582,6 +592,7 @@ async function runWord({ view, ctx, round, hooks, known }, item) {
   const answer = (res);
   if (answer.passed) {
     hooks.pass?.(rKey);
+    if (item.focus && rec.real !== false) hooks.gate?.('words', { right: 0, total: 1, self: 0 });
   } else {
     hooks.record(rKey, 'read', {
       correct: answer.correct, helped: answer.helped, ...(answer.self ? { self: true } : {}), ...(answer.said !== undefined ? { said: answer.said } : {}),

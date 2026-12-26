@@ -1,4 +1,4 @@
-import { BACKUP_KEY_PREFIX, CURRENT_KEY, STUDENTS_KEY, isDeviceKey, splitSettings, studentPrefix } from './students.js';
+import { BACKUP_KEY_PREFIX, CURRENT_KEY, PRE_STUDENTS_KEY, STUDENTS_KEY, isDeviceKey, splitSettings, studentPrefix } from './students.js';
 
 
 export const CURRENT_VERSION = 1;
@@ -19,7 +19,7 @@ export function upgrade(kind, value) {
   return out;
 }
 
-export const PRE_STUDENTS_BACKUP_KEY = `${BACKUP_KEY_PREFIX}pre-students`;
+export const PRE_STUDENTS_BACKUP_KEY = PRE_STUDENTS_KEY;
 export const FIRST_STUDENT = 's1';
 const PREFIXED = /^s:s[1-9][0-9]{0,3}:/;
 
@@ -62,7 +62,7 @@ export async function migrateToStudents(base, { day = () => null } = {}) {
   try {
     await base.set(PRE_STUDENTS_BACKUP_KEY, await snapshotText(base));
   } catch (err) {
-    console.error('The automatic backup before students could not be made; moving her progress anyway', err);
+    console.error('The automatic backup before students could not be made; moving the progress anyway', err);
   }
 
   const prefix = studentPrefix(FIRST_STUDENT);

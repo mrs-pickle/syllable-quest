@@ -597,13 +597,67 @@
 
 .start-picker {
   position: absolute;
+  left: 136px;
+  right: 136px;
+  top: 196px;
+  bottom: 14px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+
+.start-picker-grid {
+  flex: 0 1 auto;
+  min-height: 0;
+  max-width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: flex-end;
+  gap: 36px;
+  padding: 4px 8px 14px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+}
+
+.start-picker.many .start-picker-grid {
+  display: grid;
+  grid-template-columns: repeat(5, 180px);
+  justify-content: center;
+  align-items: stretch;
+  gap: 18px 16px;
+  width: 100%;
+  scrollbar-gutter: stable;
+}
+
+.start-picker.many .start-student { width: 180px; gap: 2px; padding: 8px 4px; border-width: 4px; border-radius: 22px; box-shadow: 0 6px 0 var(--shadow); }
+
+.start-picker.many .start-student-art { height: 144px; }
+
+.start-picker.many .start-student-name { max-width: 164px; font-size: 26px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+
+.start-full {
+  position: absolute;
   left: 50%;
   top: 220px;
   transform: translateX(-50%);
+  width: 760px;
   display: flex;
-  align-items: flex-end;
-  gap: 48px;
+  flex-direction: column;
+  align-items: center;
+  gap: 20px;
+  padding: 24px 36px;
+  border: 5px solid var(--ink);
+  border-radius: 28px;
+  background: var(--paper);
+  box-shadow: 0 8px 0 var(--shadow);
 }
+
+.start-full p { margin: 0; font-size: 30px; line-height: 1.4; text-align: center; }
 
 .start-student {
   display: flex;
@@ -620,8 +674,11 @@
 
 .start-student:active { transform: translateY(4px); box-shadow: 0 4px 0 var(--shadow); }
 
+.start-student-name { max-width: 264px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
 
 .start-back {
+  flex: none;
   align-self: center;
   min-width: 140px;
   min-height: 60px;
